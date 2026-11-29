@@ -4,6 +4,7 @@ import androidx.annotation.MainThread
 import android.content.Context
 import android.net.Uri
 import com.example.timecapsule.data.media.CameraStaging
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineStart
 import com.example.timecapsule.data.session.StorageSession
 import androidx.lifecycle.ViewModel
@@ -326,7 +327,12 @@ class CapsuleDraftViewModel(
         val session = StorageSession(request.session, accountSessionManager::currentSession)
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                selectPhotoInternal(input, request.contentUri.toString(), session, request.uid, request.capsuleId, request.token)
+                // A private copy may already exist when the Activity is disposed at an I/O return.
+                // Finish accounting for that candidate. The token and StorageSession still gate adoption.
+                withContext(NonCancellable) {
+                    selectPhotoInternal(input, request.contentUri.toString(), session,
+                        request.uid, request.capsuleId, request.token)
+                }
             } finally {
                 CameraStaging.release(lease, readerFinished = true)
                 if (pendingCameraRequest === request) endCamera()

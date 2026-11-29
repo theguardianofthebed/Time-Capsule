@@ -497,6 +497,44 @@ class SystemCameraPhotoTest {
         assertFalse(viewModel.uiState.value.photoBusy)
     }
 
+    /** If Activity disposal occurs at the I/O return boundary, release the unadopted private candidate. */
+    @Test fun disposalBetweenRetainAndAdoptionReleasesOriginalAndStaging() = runTest(testDispatcher) {
+        val models = androidx.lifecycle.ViewModelStore()
+        val owner = object : androidx.lifecycle.ViewModelStoreOwner {
+            override val viewModelStore = models
+        }
+        val factory = com.example.timecapsule.ui.ViewModelFactory(accountSessionManager, context,
+            restorePhotoDraft = false)
+        viewModel = androidx.lifecycle.ViewModelProvider(owner, factory)[CapsuleDraftViewModel::class.java]
+        val production = AndroidPhotoInput(context)
+        val retained = CompletableDeferred<RetainedOriginalPhoto>()
+        val resumeRead = CompletableDeferred<Unit>()
+        val input = object : PhotoDraftStorage by production {
+            override suspend fun retain(session: StorageSession, uid: String, capsuleId: String, uri: String): RetainedOriginalPhoto {
+                val photo = production.retain(session, uid, capsuleId, uri)
+                retained.complete(photo)
+                resumeRead.await()
+                return photo
+            }
+        }
+        val request = captureForTest()
+        request.stagingFile.writeBytes(jpeg())
+        viewModel.onCameraResult(request.requestId, true, input)
+        val candidate = production.file(retained.await())
+        assertTrue(candidate.isFile)
+        models.clear()
+        resumeRead.complete(Unit)
+        // Both deletion operations use real I/O and return to the test's main dispatcher.
+        val end = System.nanoTime() + 3_000_000_000L
+        while (request.stagingFile.exists() && System.nanoTime() < end) {
+            runCurrent()
+            Thread.sleep(2)
+        }
+        assertFalse(request.stagingFile.exists())
+        assertFalse(candidate.exists())
+        assertNull(production.restore(request.uid)?.photo)
+    }
+
     private class FakeAuthAdapter(initialUid: String?) : AuthAdapter {
         private var currentUid: String? = initialUid
 
