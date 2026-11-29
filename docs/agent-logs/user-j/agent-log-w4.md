@@ -69,3 +69,12 @@ Published for independent review in [Draft PR #51](https://github.com/theguardia
 - Refined `S07CapsuleDetailViewModel.mapUnlockFailureStatus()` to ensure exact production unlock denial string `"Unlock authorization denied or unlock time not reached."` maps to `DetailStatus.ACCESS_DENIED`.
 - Verified production adapter exception-handling branches in `DefaultAuthAdapterTest.kt` and `DefaultFirestoreAdapterTest.kt`.
 - Automated verification: 463 JVM unit tests passed (`./gradlew :app:testDebugUnitTest`), debug/test APKs assembled, lint clean (0 errors), readiness preflight valid (`py tools/check_readiness.py --issue 22 --evidence docs/agent-tools/readiness-evidence-issue22.json` -> `PREFLIGHT_RECORD_VALID`).
+
+## Issue #22 · Eighth Review: Production-Path Verification & Recovery Action (29 November 2026)
+
+- Work period: 29 November 2026 (KST). Scope: MVP. Human reviewer: User G.
+- Target PR: [PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51). Branch: `feature/22-native-ui-recovery`.
+- Mapped ambiguous unlock authorization (`"Unlock authorization denied or unlock time not reached."`) to retryable `LOCKED_VERIFICATION_FAILED` status so `btnS07Retry` is visible and subsequent authorized retry unlocks content.
+- Removed fetcher shortcut from `DefaultFirestoreAdapter` and tested production validation logic directly.
+- Verified `signUp` exception-handling boundary on production `DefaultAuthAdapter`.
+- Automated verification: 463 JVM unit tests passed (`./gradlew :app:testDebugUnitTest`), debug/test APKs assembled, lint clean (0 errors), readiness preflight valid (`py tools/check_readiness.py --issue 22 --evidence docs/agent-tools/readiness-evidence-issue22.json` -> `PREFLIGHT_RECORD_VALID`).

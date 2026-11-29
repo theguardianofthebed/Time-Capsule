@@ -105,7 +105,17 @@ class S07CapsuleDetailViewModelTest {
         assertFalse(state.isLoading)
         assertEquals(ParticipantRole.RECIPIENT, state.role)
         assertFalse(state.isUnlocked)
-        assertEquals(DetailStatus.ACCESS_DENIED, state.status)
+        assertEquals(DetailStatus.LOCKED_VERIFICATION_FAILED, state.status)
+
+        // Verify subsequent successful verification unlocks content
+        fakeRecoveryCoordinator.verifyUnlockResult = OperationResult.Success(Availability.AVAILABLE)
+        fakeRepository.content["cap-2"] = ProtectedCapsuleContent("cap-2", "Authorized Text", null)
+        viewModel.loadDetail("cap-2")
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val unlockedState = viewModel.uiState.value
+        assertTrue(unlockedState.isUnlocked)
+        assertEquals("Authorized Text", unlockedState.content?.text)
     }
 
     @Test
@@ -241,7 +251,7 @@ class S07CapsuleDetailViewModelTest {
     }
 
     @Test
-    fun `timeLock_ambiguousAuthDenial_mapsToAccessDenied`() = runTest(testDispatcher) {
+    fun `timeLock_ambiguousAuthDenial_mapsToRetryableVerificationFailure`() = runTest(testDispatcher) {
         sessionTracker.startSession(userB)
         val now = Instant.now()
         val cap = CapsuleSummary(
@@ -253,13 +263,13 @@ class S07CapsuleDetailViewModelTest {
             availability = Availability.LOCKED
         )
         fakeRepository.summaries["cap-time-denied"] = cap
-        fakeRecoveryCoordinator.verifyUnlockResult = OperationResult.Denied("Unlock authorization denied.")
+        fakeRecoveryCoordinator.verifyUnlockResult = OperationResult.Denied("Unlock authorization denied or unlock time not reached.")
 
         viewModel.loadDetail("cap-time-denied")
         testDispatcher.scheduler.advanceUntilIdle()
 
         val state = viewModel.uiState.value
-        assertEquals(DetailStatus.ACCESS_DENIED, state.status)
+        assertEquals(DetailStatus.LOCKED_VERIFICATION_FAILED, state.status)
     }
 
     @Test
