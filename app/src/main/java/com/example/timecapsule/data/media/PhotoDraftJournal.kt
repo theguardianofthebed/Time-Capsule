@@ -3,6 +3,7 @@ package com.example.timecapsule.data.media
 import com.example.timecapsule.data.session.StorageSession
 import com.example.timecapsule.domain.model.OriginalPhotoFormat
 import com.example.timecapsule.domain.model.RetainedOriginalPhoto
+import com.example.timecapsule.domain.model.SpotifyTrack
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -19,7 +20,8 @@ data class PhotoDraftRecord(
     val text: String,
     val photo: RetainedOriginalPhoto?,
     val locationTarget: LocationTarget? = null,
-    val locationName: String? = null
+    val locationName: String? = null,
+    val spotifyTrack: SpotifyTrack? = null
 )
 
 /** Atomically replaces one UID-scoped draft record; callers serialize access and use I/O threads. */
@@ -53,6 +55,14 @@ open class PhotoDraftJournal(
             }
             draft.locationName?.let {
                 setProperty("locName", it)
+            }
+            draft.spotifyTrack?.let { track ->
+                setProperty("spotifyTrackId", track.id)
+                setProperty("spotifyTrackName", track.name)
+                setProperty("spotifyArtistNames", track.artistNames)
+                track.artworkUrl?.let {
+                    setProperty("spotifyArtworkUrl", it)
+                }
             }
         }
         val temporary = File.createTempFile("draft-", ".partial", root)
@@ -98,8 +108,29 @@ open class PhotoDraftJournal(
         } else null
         val restoredName = if (locationTarget != null) locName else null
 
-        PhotoDraftRecord(id, properties.getProperty("title", ""),
-            properties.getProperty("text", ""), photo, locationTarget, restoredName)
+        val spotifyTrack = properties.getProperty("spotifyTrackId")?.let { id ->
+            val name = properties.getProperty("spotifyTrackName")
+                ?: throw IOException("Saved Spotify track information is incomplete.")
+            val artistNames = properties.getProperty("spotifyArtistNames")
+                ?: throw IOException("Saved Spotify track information is incomplete.")
+
+            SpotifyTrack(
+                id = id,
+                name = name,
+                artistNames = artistNames,
+                artworkUrl = properties.getProperty("spotifyArtworkUrl")
+            )
+        }
+
+        PhotoDraftRecord(
+            id,
+            properties.getProperty("title", ""),
+            properties.getProperty("text", ""),
+            photo,
+            locationTarget,
+            restoredName,
+            spotifyTrack
+        )
     }
 
     /** Replaces only the expected old draft; an already-created replacement keeps all later edits. */

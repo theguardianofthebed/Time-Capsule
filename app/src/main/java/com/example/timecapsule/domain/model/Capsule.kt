@@ -91,6 +91,7 @@ data class CapsuleDraft(
     val recipientDisplayName: String? = null,
     val isRecipientConfirmed: Boolean = false,
     val locationName: String? = null,
+    val spotifyTrack: SpotifyTrack? = null,
     val originalPhoto: RetainedOriginalPhoto? = null,
     val creationZone: String = ZoneId.systemDefault().id,
 ) {

@@ -26,7 +26,8 @@ data class FrozenCapsuleOperation(
     val creationZone: String,
     val photo: RetainedOriginalPhoto?,
     val snapshotDigest: String,
-    val isOpaque: Boolean = false
+    val isOpaque: Boolean = false,
+    val spotifyTrack: SpotifyTrack? = null
 ) {
     /** Returns the one approved remote path, without exposing a public download URL. */
     val photoObjectPath: String?
@@ -59,6 +60,14 @@ data class FrozenCapsuleOperation(
             require(it.sha256.matches(Regex("[a-f0-9]{64}")))
             require(it.privateFileName.matches(Regex("[a-f0-9-]{36}\\.original")))
         }
+        spotifyTrack?.let {
+            require(it.id.matches(Regex("[A-Za-z0-9]{22}"))) { "Invalid Spotify track ID." }
+            require(it.name.isNotBlank()) { "Spotify track name is required." }
+            require(it.artistNames.isNotBlank()) { "Spotify artist names are required." }
+            require(it.artworkUrl == null || it.artworkUrl.startsWith("https://")) {
+                "Invalid Spotify artwork URL."
+            }
+        }
         require(snapshotDigest == calculateDigest()) { "Frozen content digest does not match." }
     }
 
@@ -68,7 +77,7 @@ data class FrozenCapsuleOperation(
      */
     fun canonicalPayload(): String = buildString {
         require(!isOpaque) { "Opaque evidence has no publication payload." }
-        append("timecapsule-operation-v1\n")
+        append(if (spotifyTrack == null) "timecapsule-operation-v1\n" else "timecapsule-operation-v2\n")
         val location = lock.location
         val values = listOf(
             capsuleId, senderUid, recipientUid, title, text, lock.mode.name,
@@ -87,6 +96,25 @@ data class FrozenCapsuleOperation(
                     .onUnmappableCharacter(CodingErrorAction.REPORT)
                     .encode(CharBuffer.wrap(value)).remaining()
                 append(bytes).append(':').append(value).append('\n')
+            }
+        }
+        if (spotifyTrack != null) {
+            val trackValues = listOf(
+                spotifyTrack.id,
+                spotifyTrack.name,
+                spotifyTrack.artistNames,
+                spotifyTrack.artworkUrl
+            )
+            for (value in trackValues) {
+                if (value == null) {
+                    append("-1:\n")
+                } else {
+                    val bytes = Charsets.UTF_8.newEncoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .encode(CharBuffer.wrap(value)).remaining()
+                    append(bytes).append(':').append(value).append('\n')
+                }
             }
         }
     }
@@ -128,7 +156,8 @@ data class FrozenCapsuleOperation(
             }
             val candidate = FrozenCapsuleOperation(
                 draft.capsuleId, senderUid, draft.recipientUid, draft.title, draft.text,
-                draft.lock, creationZone, draft.originalPhoto, ""
+                draft.lock, creationZone, draft.originalPhoto, "",
+                spotifyTrack = draft.spotifyTrack
             )
             return candidate.copy(snapshotDigest = candidate.calculateDigest()).also { it.verify() }
         }
@@ -144,7 +173,8 @@ data class FrozenOperationRecord(
     val terminalRejectionConfirmed: Boolean = false,
     val replacementDraftId: String? = null,
     val replacementPrepared: Boolean = false,
-    val hadPhoto: Boolean = false
+    val hadPhoto: Boolean = false,
+    val hadSpotifyTrack: Boolean = false
 )
 
 /** Authenticated recovery state; completed operations never expose their raw compose snapshot. */
