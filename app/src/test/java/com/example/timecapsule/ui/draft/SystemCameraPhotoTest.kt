@@ -1,7 +1,10 @@
 package com.example.timecapsule.ui.draft
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Color
+import android.net.Uri
+import android.os.Looper
 import com.example.timecapsule.data.media.AndroidPhotoInput
 import com.example.timecapsule.ui.s07.S07CapsuleDetailFragment
 import kotlinx.coroutines.CompletableDeferred
@@ -14,6 +17,9 @@ import java.security.MessageDigest
 import org.robolectric.annotation.GraphicsMode
 import com.example.timecapsule.data.media.CameraStaging
 import androidx.core.content.FileProvider
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import com.example.timecapsule.R
 import com.example.timecapsule.data.AccountSessionManager
 import com.example.timecapsule.data.adapter.AuthAdapter
@@ -27,6 +33,7 @@ import com.example.timecapsule.data.session.StorageSession
 import com.example.timecapsule.domain.model.OriginalPhotoFormat
 import com.example.timecapsule.domain.model.RetainedOriginalPhoto
 import com.example.timecapsule.domain.result.OperationResult
+import com.example.timecapsule.ui.ViewModelFactory
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,6 +41,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +56,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 /**
@@ -94,6 +103,7 @@ class SystemCameraPhotoTest {
         val provider = requireNotNull(context.packageManager.resolveContentProvider(authority,
             android.content.pm.PackageManager.GET_META_DATA))
         Robolectric.buildContentProvider(FileProvider::class.java).create(provider)
+        CameraStaging.uriResolver = { _, auth, file -> Uri.parse("content://$auth/${file.name}") }
         sessionTracker = DefaultSessionTracker()
         sessionTracker.startSession("user-j-uid")
 
@@ -392,7 +402,7 @@ class SystemCameraPhotoTest {
         )
         val purge = async { cleanup.cleanupAccount(request.uid) }
         runCurrent()
-        kotlinx.coroutines.withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             val end = System.nanoTime() + 3_000_000_000L
             while (!cleanup.hasPendingCleanup() && System.nanoTime() < end) Thread.sleep(2)
         }
@@ -400,6 +410,7 @@ class SystemCameraPhotoTest {
         assertFalse(purge.isCompleted)
         assertTrue(request.stagingFile.isFile)
         gate.complete(Unit)
+        runCurrent()
         assertTrue(purge.await() is OperationResult.Success)
         assertFalse(request.stagingFile.exists())
         assertNull(viewModel.uiState.value.photoError)
@@ -524,15 +535,105 @@ class SystemCameraPhotoTest {
         assertTrue(candidate.isFile)
         models.clear()
         resumeRead.complete(Unit)
-        // Both deletion operations use real I/O and return to the test's main dispatcher.
-        val end = System.nanoTime() + 3_000_000_000L
-        while (request.stagingFile.exists() && System.nanoTime() < end) {
-            runCurrent()
-            Thread.sleep(2)
+        withContext(Dispatchers.IO) {
+            val end = System.nanoTime() + 3_000_000_000L
+            while (candidate.exists() && System.nanoTime() < end) Thread.sleep(2)
         }
         assertFalse(request.stagingFile.exists())
         assertFalse(candidate.exists())
         assertNull(production.restore(request.uid)?.photo)
+    }
+
+    /** Disposing ViewModel after durable draft journal save preserves adopted photo for fresh ViewModel. */
+    @Test fun disposalAfterDurableJournalSavePreservesAdoptedPhotoForFreshViewModel() = runTest(testDispatcher) {
+        val models = ViewModelStore()
+        val owner = object : ViewModelStoreOwner {
+            override val viewModelStore = models
+        }
+        val factory = ViewModelFactory(accountSessionManager, context, restorePhotoDraft = false)
+        viewModel = ViewModelProvider(owner, factory)[CapsuleDraftViewModel::class.java]
+        val production = AndroidPhotoInput(context)
+
+        val saveGate = CompletableDeferred<Unit>()
+        val saveReached = CompletableDeferred<Unit>()
+
+        val input = object : PhotoDraftStorage by production {
+            override suspend fun save(session: StorageSession, uid: String, draft: PhotoDraftRecord) {
+                production.save(session, uid, draft)
+                saveReached.complete(Unit)
+                saveGate.await()
+            }
+        }
+
+        viewModel.configurePhotos(input, restore = false)
+        val request = captureForTest()
+        request.stagingFile.writeBytes(jpeg())
+
+        viewModel.onCameraResult(request.requestId, true, input)
+        runCurrent()
+
+        saveReached.await() // Candidate has been retained and saved to the real draft journal
+
+        // Dispose originating ViewModel 1 without changing account session
+        models.clear()
+        runCurrent()
+
+        // Resume the original import operation in ViewModel 1
+        saveGate.complete(Unit)
+        runCurrent()
+
+        // Create fresh ViewModel 2 for the same account session and restore from disk
+        val freshViewModel = CapsuleDraftViewModel(accountSessionManager)
+        freshViewModel.configurePhotos(production, restore = true)
+        testDispatcher.scheduler.advanceUntilIdle()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        println("Journal loaded = " + production.restore("user-j-uid"))
+        println("Fresh state = " + freshViewModel.uiState.value)
+
+        // Verify fresh ViewModel 2 restored the durably saved photo draft from disk
+        val restoredPhoto = freshViewModel.uiState.value.originalPhoto
+        assertNotNull(restoredPhoto)
+        assertTrue(production.file(restoredPhoto!!).exists())
+    }
+
+    /** URI revocation failure during account cleanup fails closed and keeps pending obligation marker. */
+    @Test fun uriRevocationFailureDuringAccountCleanup_failsClosedAndKeepsPendingObligation() = runTest(testDispatcher) {
+        cameraStagingDir.mkdirs()
+        val file = File(cameraStagingDir, "camera_test.jpg").apply { writeBytes(jpeg()) }
+
+        var failRevocation = true
+        val failingContext = object : ContextWrapper(context) {
+            override fun revokeUriPermission(uri: Uri?, modeFlags: Int) {
+                if (failRevocation) {
+                    throw SecurityException("Injected URI revocation failure")
+                }
+                super.revokeUriPermission(uri, modeFlags)
+            }
+        }
+
+        val retentionAdapter = DefaultLocalRetentionAdapter(File(noBackupDir, "retained-content")) { sessionTracker.currentSession() }
+        val orchestrator = AccountCleanupOrchestrator(
+            retentionAdapter = retentionAdapter,
+            noBackupDir = noBackupDir,
+            cameraStagingDir = cameraStagingDir,
+            cameraContext = failingContext
+        )
+
+        // Attempt account cleanup while URI revocation fails
+        val result1 = orchestrator.cleanupAccount("user-j-uid")
+
+        assertTrue(result1 is OperationResult.Unavailable)
+        assertTrue(orchestrator.hasPendingCleanup())
+        assertTrue(file.exists()) // Staging file remains on disk
+
+        // Resolve revocation failure and retry cleanup
+        failRevocation = false
+        val result2 = orchestrator.cleanupAccount("user-j-uid")
+
+        assertTrue(result2 is OperationResult.Success)
+        assertFalse(orchestrator.hasPendingCleanup())
+        assertFalse(file.exists()) // Staging file deleted on successful retry
     }
 
     private class FakeAuthAdapter(initialUid: String?) : AuthAdapter {

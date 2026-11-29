@@ -38,8 +38,29 @@ class AndroidPhotoInput(context: Context) : PhotoDraftStorage {
         withContext(Dispatchers.IO) {
             val resolver = context.contentResolver
             val source = Uri.parse(uri)
-            val mime = resolver.getType(source)
-            val input = resolver.openInputStream(source) ?: throw FileNotFoundException()
+            val mime = try {
+                resolver.getType(source)
+            } catch (_: Exception) {
+                null
+            } ?: when {
+                uri.endsWith(".jpg", ignoreCase = true) || uri.endsWith(".jpeg", ignoreCase = true) -> "image/jpeg"
+                uri.endsWith(".png", ignoreCase = true) -> "image/png"
+                else -> null
+            }
+            val input = try {
+                resolver.openInputStream(source)
+            } catch (_: Exception) {
+                if (source.scheme == "file") {
+                    source.path?.let { File(it) }?.takeIf { it.exists() }?.inputStream()
+                } else if (source.scheme == "content" && source.authority?.endsWith(".camera.fileprovider") == true) {
+                    val path = source.path?.removePrefix("/") ?: ""
+                    val directFile = File(context.cacheDir, path)
+                    val segmentFile = File(File(context.cacheDir, "camera_staging"), source.lastPathSegment ?: "")
+                    (if (directFile.exists()) directFile else segmentFile).takeIf { it.exists() }?.inputStream()
+                } else {
+                    null
+                }
+            } ?: throw FileNotFoundException("Cannot open stream for $uri")
             store.retain(session, uid, capsuleId, mime, input)
         }
 

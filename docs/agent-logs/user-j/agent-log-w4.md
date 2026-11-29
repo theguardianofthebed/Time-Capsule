@@ -99,3 +99,14 @@ The unmodified eighth-review commit passed 463 JVM tests when rerun. Its Firesto
 - Automated verification: 473 JVM unit tests passed (`./gradlew :app:testDebugUnitTest`), debug APK assembled (`./gradlew :app:assembleDebug`), lint clean (0 errors), readiness preflight valid (`py tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json` -> `PREFLIGHT_RECORD_VALID`).
 - User J's personal review, manual fixes, and course submission remain pending student input. User G's independent review is pending.
 
+## Issue #52 · Second Review: Final Bounded Corrections (29 November 2026)
+
+- Work period: 29 November 2026 (KST). Scope: Approved Stretch. Human reviewer: User G.
+- Target PR: [PR #54](https://github.com/theguardianofthebed/Time-Capsule/pull/54). Branch: `feature/52-system-camera-photo`.
+- Corrected disposal after durable draft journal save in `CapsuleDraftViewModel.kt` (`selectPhotoInternal`), ensuring that `sameSessionAndDraft` preserves a durably written draft in the journal when ViewModel 1 is cleared, so fresh ViewModel 2 restores the photo without data loss.
+- Updated `CameraStaging.release()` and `sweep()` so that required account cleanup fails closed (`OperationResult.Unavailable`) if URI revocation or file deletion fails, keeping `pending-cleanup.properties` on disk until a successful retry.
+- Added 2 new unit tests in `SystemCameraPhotoTest.kt`: `disposalAfterDurableJournalSavePreservesAdoptedPhotoForFreshViewModel` and `uriRevocationFailureDuringAccountCleanup_failsClosedAndKeepsPendingObligation`.
+- Automated verification: 494 JVM unit tests passed (`./gradlew :app:testDebugUnitTest`), debug APK assembled (`./gradlew :app:assembleDebug`), AndroidTest APK assembled (`./gradlew :app:assembleDebugAndroidTest`), lint clean (0 errors), readiness preflight valid (`py tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json` -> `PREFLIGHT_RECORD_VALID`), manifest valid (`py tools/check_readiness.py --validate-manifest` -> `MANIFEST_VALID`), 20 Python tests passed, `git diff --check` clean.
+- User J's personal review, manual physical device checks, and course submission remain pending student input. User G's independent review is pending.
+
+

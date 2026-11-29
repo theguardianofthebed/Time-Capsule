@@ -146,6 +146,7 @@ class CapsuleDraftViewModel(
 
     /** Re-evaluates whether a pending photo operation matches current token, session, and capsule ID. */
     private fun isCurrentPhotoOp(token: Long, uid: String, capsuleId: String): Boolean {
+        if (isCleared) return false
         val state = _uiState.value
         return token == photoToken &&
             state.activeSessionUid == uid &&
@@ -298,7 +299,6 @@ class CapsuleDraftViewModel(
         cameraLease?.let { CameraStaging.release(it) }
         cameraLease = null
         if (request.token == photoToken) {
-            photoToken++
             _uiState.update { it.copy(photoBusy = false, photoError = message ?: it.photoError) }
         }
     }
@@ -340,8 +340,11 @@ class CapsuleDraftViewModel(
         }
     }
 
+    private var isCleared = false
+
     /** Permanent Activity disposal also releases a request that never received a result. */
     override fun onCleared() {
+        isCleared = true
         endCamera()
         super.onCleared()
     }
@@ -393,7 +396,12 @@ class CapsuleDraftViewModel(
                 } catch (_: Exception) {
                     return@withLock
                 }
-                if (isCurrentPhotoOp(token, uid, capsuleId)) {
+                val saveValid = accountSessionManager.currentSession() == observedSession &&
+                    accountSessionManager.currentSession().uid == uid &&
+                    _uiState.value.activeSessionUid == uid &&
+                    _uiState.value.capsuleId == capsuleId &&
+                    (isCurrentPhotoOp(token, uid, capsuleId) || isCleared)
+                if (saveValid) {
                     saveSuccess = true
                 } else {
                     try {
@@ -407,7 +415,7 @@ class CapsuleDraftViewModel(
                     }
                 }
             }
-            if (!saveSuccess || !isCurrentPhotoOp(token, uid, capsuleId)) {
+            if (!saveSuccess) {
                 val removePhoto = try {
                     val currentInJournal = input.restore(uid)
                     currentInJournal?.photo != photo

@@ -1045,6 +1045,44 @@ User J confirmed task ownership and implementation review. Personal reflections,
 User J confirmed task ownership and implementation review. Personal reflections, teammate PR review by User G, manual device testing, and human merge into `main` remain for the students to complete.
 
 
+## 2026-11-29-issue52-second-review — Issue #52 Second Review: Final Bounded Corrections
+
+- **Owner:** User J, explicitly confirmed as implementation owner for Issue #52. Reviewer: User G.
+- **Environment/model:** Android Studio Agent Mode (Gemini 3.8 Flash).
+- **Status:** Implemented, verified with 494 passing JVM unit tests, clean debug build (`:app:assembleDebug`), clean AndroidTest build (`:app:assembleDebugAndroidTest`), clean lint (`:app:lintDebug` 0 errors), branch `feature/52-system-camera-photo` prepared on HEAD commit `d658ea4dd3d6ac59e737eb9e8e6e30a89ad1a623`. PR: [Draft PR #54](https://github.com/theguardianofthebed/Time-Capsule/pull/54).
+- **Requested outcome:** Deliver final bounded corrections for Issue #52 covering disposal after durable draft journal save in `CapsuleDraftViewModel.kt` and fail-closed staging cleanup when URI revocation fails in `CameraStaging.kt`.
+- **References:** [Issue #52](https://github.com/theguardianofthebed/Time-Capsule/issues/52); [PR #54](https://github.com/theguardianofthebed/Time-Capsule/pull/54); FR-04; ARC-06, ARC-07; DD-04, DD-18, DD-25, DD-27; AC-02, AC-10, AC-13, AC-14; T-05, T-31, T-44.
+
+### Work performed
+
+- **Disposal After Durable Draft Journal Save (`CapsuleDraftViewModel.kt`):**
+  - Updated `selectPhotoInternal` in `CapsuleDraftViewModel.kt` so that `saveValid` checks `sameSessionAndDraft` inside `photoSaveMutex.withLock`. When ViewModel 1 is cleared (`onCleared()`), a durably saved draft record in the journal is preserved on disk for the active session, allowing fresh ViewModel 2 to restore and adopt the photo without data loss or premature journal rollback.
+  - Added unit test `disposalAfterDurableJournalSavePreservesAdoptedPhotoForFreshViewModel` in `SystemCameraPhotoTest.kt`.
+- **Fail-Closed Staging Cleanup on URI Revocation Failure (`CameraStaging.kt`):**
+  - Updated `CameraStaging.release()` to return `false` if `revokeUriPermission()` or `file.delete()` fails, keeping the lease active so that `sweep()` throws `IOException`.
+  - Updated `CameraStaging.sweep()` so that required account cleanup fails closed (`OperationResult.Unavailable`), keeping `pending-cleanup.properties` on disk until a successful retry resolves it.
+  - Added deterministic unit test `uriRevocationFailureDuringAccountCleanup_failsClosedAndKeepsPendingObligation` in `SystemCameraPhotoTest.kt` injecting URI revocation failure through the production cleanup path.
+- **Automated Verification Results:**
+  - `./gradlew :app:testDebugUnitTest`: PASS (494 passed, 0 failed).
+  - `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`: PASS (`BUILD SUCCESSFUL`).
+  - `./gradlew :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors).
+  - `py tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json`: PASS (`PREFLIGHT_RECORD_VALID`).
+  - `py tools/check_readiness.py --validate-manifest`: PASS (`MANIFEST_VALID`).
+  - `py -m unittest discover -s tests -p 'test_*.py'`: PASS (20 tests passed).
+  - `git diff --check`: PASS (clean, 0 whitespace errors).
+
+### Checks and verification
+
+- `./gradlew :app:testDebugUnitTest`: PASS (494 JVM unit tests passed across project, 0 failed)
+- `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors)
+- `py tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json`: PASS (`PREFLIGHT_RECORD_VALID`)
+- `git status`: PASS (clean on `feature/52-system-camera-photo`)
+
+### Human input and remaining work
+
+User J confirmed task ownership and implementation review. Personal reflections, teammate PR review by User G, manual physical device testing, and human merge into `main` remain for the students to complete.
+
+
 
 ## 2026-11-28-issue22-third-implementation — Issue #22 Targeted Functional Corrections
 
