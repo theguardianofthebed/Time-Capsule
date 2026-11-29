@@ -144,6 +144,17 @@ class PushReminderCoordinatorTest {
         assertEquals(PushHandlingResult.POST_ATTEMPTED, coordinator().handle(payload()))
     }
 
+    /** Permission revoked during the receipt write must leave the event retryable. */
+    @Test fun permissionRevokedDuringClaimDoesNotConsumeReceipt() {
+        store.onClaim = { renderer.permitted = false }
+        assertEquals(PushHandlingResult.PERMISSION_BLOCKED, coordinator().handle(payload()))
+        assertTrue(store.claims.isEmpty())
+        assertEquals(0, renderer.posts)
+        store.onClaim = {}
+        renderer.permitted = true
+        assertEquals(PushHandlingResult.POST_ATTEMPTED, coordinator().handle(payload()))
+    }
+
     /** Recreated coordinators use the same logical claim, not process-local instance flags. */
     @Test fun duplicateAcrossCoordinatorInstancesIsSuppressed() {
         coordinator().handle(payload())

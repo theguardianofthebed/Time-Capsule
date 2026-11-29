@@ -9,6 +9,8 @@ import java.time.Instant
  * Transport-independent reminder gate, intentionally not wired to FCM or the application yet.
  * A reminder never calls an unlock API or borrows #19's confirmed-unlock display semantics.
  * Production binding updates must use the same session lock as account transitions.
+ * The binding provider is a read-only snapshot lookup. It and the renderer must never
+ * mutate account or binding state, directly or through callbacks, while the lock is held.
  */
 class PushReminderCoordinator(
     private val sessions: SessionTracker,
@@ -42,6 +44,12 @@ class PushReminderCoordinator(
                     PushClaimResult.DUPLICATE -> return@synchronized PushHandlingResult.DUPLICATE
                     PushClaimResult.CONFLICT -> return@synchronized PushHandlingResult.CONFLICT
                     PushClaimResult.CLAIMED -> Unit
+                }
+                if (!isCurrent(binding)) return@synchronized PushHandlingResult.SESSION_CHANGED
+                // A permission or channel change during the receipt write leaves the event retryable.
+                if (!renderer.isPermitted()) {
+                    receipts.releaseUnattempted(key, fingerprint)
+                    return@synchronized PushHandlingResult.PERMISSION_BLOCKED
                 }
                 if (!isCurrent(binding)) return@synchronized PushHandlingResult.SESSION_CHANGED
                 validity(event)?.let {

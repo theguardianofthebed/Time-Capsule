@@ -31,12 +31,16 @@ enum class PushPostResult { ATTEMPTED, NOT_ATTEMPTED, ATTEMPT_FAILED }
  * Reminder display boundary, deliberately distinct from #19's confirmed-unlock notification API.
  * Implementations use a generic reminder, account-safe entry and #20-compatible cancellation.
  * Calls must stay short and must not wait for a UI-thread dispatch or perform network requests.
+ * Renderer calls must not mutate account or registration state, including through callbacks.
  */
 interface PushReminderRenderer {
     /** Checks runtime permission, app settings and notification channel availability without posting. */
     fun isPermitted(): Boolean
 
-    /** Posts no protected content and performs no unlock or protected-content read. */
+    /**
+     * Rechecks permission and channel availability immediately before calling Android.
+     * Returns NOT_ATTEMPTED if blocked. Posts only generic text and never unlocks or reads content.
+     */
     fun postReminder(event: PushReminderEvent): PushPostResult
 }
 
