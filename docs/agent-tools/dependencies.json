@@ -551,7 +551,7 @@
       "title": "[Stretch] Capture and attach one photo using the system camera",
       "deliverable": "Launch system camera, save output to private staging, attach validated photo to draft",
       "outcome": "Users can take a photo with system camera and attach it to a capsule.",
-      "later_work": "Integrated acceptance in #23",
+      "later_work": "Issue #52 physical-device verification and independent review. Issue #23 verifies the MVP separately.",
       "components": "S04ContentDraftFragment, CapsuleDraftViewModel, AndroidPhotoInput, AccountCleanupOrchestrator, S07CapsuleDetailFragment",
       "depends_on": [
         22
@@ -560,7 +560,7 @@
       "phase": 4,
       "owner": "User J",
       "active_branch": "feature/52-system-camera-photo",
-      "pr": null,
+      "pr": 54,
       "scope": "approved stretch",
       "references": [
         "FR-04",

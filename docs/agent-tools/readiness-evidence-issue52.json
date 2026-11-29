@@ -44,10 +44,10 @@
       "checks": [
         {
           "result": "PASS",
-          "procedure": "PR #51 verification",
+          "procedure": "PR #51 ninth-review final :app:testDebugUnitTest, as recorded in its handoff",
           "expected_actual": "468 JVM tests passed",
-          "commit": "35b12839191d8e90723a7a205ff4c6d8d338f09d",
-          "environment": "Android Studio Agent Mode JVM unit tests",
+          "commit": "fbe3d612699e563383ee69551e9718b25058c66c",
+          "environment": "Linux x86_64, Temurin 25.0.3, checked-in Gradle 9.6.0 wrapper, AGP 9.3.0, SDK 37.0 (PR #51 handoff)",
           "evidence": "https://github.com/theguardianofthebed/Time-Capsule/pull/51"
         }
       ],

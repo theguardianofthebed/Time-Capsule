@@ -1,41 +1,39 @@
-# Task handoff: Issue #52 System Camera Photo Attachment
+# Issue #52 system-camera photo handoff
 
-- **Confirmed owner:** User J; supplied directly in initial prompt
-- **Scope / period / different human reviewer:** Approved stretch; 29 November 2026 KST; User G (nominated/pending review)
-- **Issue / PR:** [Issue #52](https://github.com/theguardianofthebed/Time-Capsule/issues/52) / Draft PR pending creation
-- **Branch / base / head:** `feature/52-system-camera-photo` / `9fa1151b3f43ee0f0d9029785102c69faf9728a9` / HEAD
-- **State:** AWAITING_REVIEW
-- **Boundary:** `S04ContentDraftFragment.kt`, `CapsuleDraftViewModel.kt`, `AndroidPhotoInput.kt`, `ExifOrientationHelper.kt`, `AccountCleanupOrchestrator.kt`, `TimeCapsuleApplication.kt`, `S07CapsuleDetailFragment.kt`, `AndroidManifest.xml`, `camera_staging_paths.xml`, `strings.xml`, `SystemCameraPhotoTest.kt`
-- **Predecessors:** Issue #22 -> merged PR #51 -> merge commit `9fa1151b3f43ee0f0d9029785102c69faf9728a9` -> 468 JVM tests passed
-- **Contract:** Atlas r55: FR-04, ARC-06, ARC-07, DD-04, DD-18, DD-25, DD-27, AC-02, AC-10, AC-13, AC-14, T-05, T-31, T-44
-- **Overlap inspection:** Inspected live repository state on 29 November 2026 KST. Prerequisite #22 merged on main. No competing claims on camera extension.
-- **Readiness:** All 8 readiness preflight gates passed. Evidence file: `docs/agent-tools/readiness-evidence-issue52.json`. Command: `py tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json` -> `PREFLIGHT_RECORD_VALID`.
+[Draft PR #54](https://github.com/theguardianofthebed/Time-Capsule/pull/54) continues the first implementation on `feature/52-system-camera-photo`. User J owns this approved Stretch feature. User G's independent review and User J's physical-device walkthrough are pending. The correction session took place on 29 November 2026 KST.
 
-## Completed work
+The direct prerequisite is #22, merged through #51 at `9fa1151b3f43ee0f0d9029785102c69faf9728a9`. #23 retains its existing MVP dependency list. Related records are FR-04, ARC-06/07, DD-04/18/25/27, AC-02/10/13/14 and T-05/31/44.
 
-- Configured non-exported `FileProvider` with authority `${applicationId}.camera.fileprovider` mapping to private `cacheDir/camera_staging` (`camera_staging_paths.xml`). Added `<queries>` intent for `android.media.action.IMAGE_CAPTURE` in `AndroidManifest.xml`.
-- Implemented choice dialog in S-04 (`S04ContentDraftFragment.kt`) offering "Choose photo" (PhotoPicker on API 33+, DocumentPicker on API 26-32) and "Take photo" (System camera via `ActivityResultContracts.TakePicture`).
-- Added durable draft save barrier (`persistPhotoDraftSuspend`) before camera launch in `CapsuleDraftViewModel.kt`.
-- Bound camera request ownership to session generation, active UID, capsule ID, unique request ID and staging file URI (`PendingCameraRequest`).
-- Ensured double-tap and busy guards prevent conflicting or multiple camera launches.
-- Provided correlation handling (`onCameraResult`) verifying request ownership, staging file existence and size (>0 bytes) before adopting the photo via `OriginalPhotoStore` retention pipeline.
-- Handled cancellation quietly without altering draft text or existing photo.
-- Implemented display-only EXIF orientation matrix correction in `ExifOrientationHelper.kt`, applied in `AndroidPhotoInput.preview()` and `S07CapsuleDetailFragment.decodeSampledBitmap()`, leaving original file bytes and SHA-256 digest unchanged.
-- Integrated camera staging directory cleanup into `AccountCleanupOrchestrator.kt` and `TimeCapsuleApplication.kt` during account logout/switch.
-- Added comprehensive unit tests in `SystemCameraPhotoTest.kt` verifying cancellation, stale session rejection, double-tap guard, EXIF orientation helper, and account cleanup.
-- Automated verification: 473 JVM unit tests passed (`gradle_build(":app:testDebugUnitTest")`), debug APK assembled (`gradle_build(":app:assembleDebug")`), lint clean (0 errors).
+## Review corrections
+
+| Finding | Production change | Regression evidence |
+|---|---|---|
+| A second tap could pass the guards while a draft save was suspended. A resumed save could launch on a different draft or session. | `prepareCameraLaunch` claims the request and creates its private file synchronously, then waits for the journal. `ownsCamera` and `claimCameraLaunch` check the originating generation, UID, draft, token, phase and editability. Failed and canceled preparations release that request. | `suspendedSaveClaimsExactlyOneLaunch`, `discardedDraftCannotLaunchAfterSaveReturns`, `sameUidNewGenerationCannotLaunchAfterSaveReturns`, `journalFailureAllowsRetryAndPreservesDraft`, `interruptedPreparationAndStagingCreationFailureReleaseOwnership` |
+| A Boolean callback could consume the newest request twice or clear another operation. | S-04 `bindCamera` registers a unique key derived from the launch ID. Its closure passes that ID to `onCameraResult`. The model consumes the launched phase before starting import. Gallery selection, removal and send guard the reserved attachment slot. | `cameraRegistryRecreationAndLateCancellation` opens the actual dialog and dispatches Android registry request codes after Activity recreation. `duplicateAndDiscardWhileImporterIsReading`, `unknownResultLeavesGalleryBusyAndErrorUntouched`, `cameraReservesAttachmentAcrossSaveAndExternalLaunch` |
+| Session reset, draft replacement, recovery, navigation and disposal could strand or reuse an output. | `endCamera` detaches the exact request. `resetSession`, `discardDraft`, `applyRecovered`, `startPublicationAction` and `onCleared` call it. S-04 rebinds an outstanding launch on configuration recreation. A fresh model has no launch identity to adopt. Same-session foreground resolution preserves a live request. | `targetedRecoveryRejectsCaptureAndLateSuccess`, `staleSessionCameraResult_discardsStagingFileWithoutAttachingPhoto`, `cameraSavedRegistryWithoutViewModelDropsOldResultAndSweepsOrphan` |
+| Staging cleanup could race the reader, lose an orphan, or report success without enumerating the directory. Temporary grants could survive termination. | `CameraStaging.create/beginRead/release/sweep` use the shared storage-session lock. Android receives temporary read/write access to one output. Import revokes that access and keeps its source through completion. `MainActivity.onResume` starts orphan cleanup on I/O. Account cleanup waits for its readers, checks deletion and enumeration, and retains the pending marker on failure. | `accountCleanupWaitsForImporterAfterSameUidSessionEnds`, `cleanupEnumerationFailureKeepsAccountObligation`, `requiredStagingDeletionFailureKeepsMarker`, plus the startup and registry tests |
+| Disposal during the return from private retention could strand an unadopted original. | The bounded camera import finishes its adoption or cleanup accounting even if the Activity scope is canceled. Session and operation checks continue to guard every adoption. A superseded reader removes its candidate and staging output. | `disposalBetweenRetainAndAdoptionReleasesOriginalAndStaging` uses the real store and clears the owning ViewModelStore after the private copy exists. |
+| Ordinary saves captured fields too late. | `persistPhotoDraft` starts undispatched, capturing its invocation snapshot and entering the mutex queue before returning. The barrier and ordinary saves share this queue and retain the originating generation for writes and errors. | `ordinarySavesCaptureBothInvocationSnapshots` and existing draft persistence/replacement cases |
+| Earlier tests used synthetic marker bytes and a square bitmap. | Capture goes through the manifest FileProvider, AndroidPhotoInput, Android decoder, original store and draft journal. The EXIF library uses the version catalog's single pinned entry. Missing camera handlers and other launch failures have distinct recoverable messages. | `actualCameraBytesReplaceOnlyAfterValidationAndDurableSave` covers a decodable JPEG padded with legal comment segments to exactly 5 MiB, oversize, empty, missing, undecodable and PNG/JPEG mismatch. `rotatedPreviewAndDetailKeepActualRetainedOriginal` checks both real display paths, 48×24 to 24×48, red/blue pixel positions and SHA-256 of the retained file. `cameraMissingHandlerAllowsRetryFromDialog` exercises retry. |
+
+## Observed verification
+
+Tested application and test sources are published at [243d8d1](https://github.com/theguardianofthebed/Time-Capsule/commit/243d8d1f1d9d76182f64261cb0b03f0afebd9556). The published Git tree `49082464e166d5aab2e161a209ad6a2eaa5b699b` matches the local build checkout `fc5990232dbeca36090e669ee3b9b5252a4be9d2`. The following handoff and manifest updates contain no app or test changes.
+
+The build ran on Linux x86_64 using the checked-in Gradle 9.6.0 wrapper, Temurin 25.0.3 daemon, AGP 9.3.0 and Android SDK 37.0. Camera JVM tests used Robolectric API 35. Debug builds used the repository's credential-free configuration.
+
+| Command or comparison | Observed result |
+|---|---|
+| `bash gradlew :app:testDebugUnitTest --tests '*SystemCameraPhotoTest' --tests '*cameraRegistryRecreationAndLateCancellation'` on reviewed `d658ea4dd3d6ac59e737eb9e8e6e30a89ad1a623` with regression tests added | 15 ran. Nine failed in the clean replay using the manifest provider. The second preparation returned a URI, draft discard and same-UID session replacement still allowed launch, the output did not exist before launch, duplicate success started two reads, stale cancellation cleared the newer request, two text saves both wrote the second value, failed enumeration was reported as successful, and an import exposed completion before releasing its source. All corresponding cases pass in the final run. |
+| `bash gradlew :app:testDebugUnitTest --tests '*disposalBetweenRetainAndAdoptionReleasesOriginalAndStaging'` on the tree of `471337e655596daeb71f23e37c593a358a33abb3` with the test added | 1 ran and failed. The private candidate still existed after disposal. The same case passes in the final run. |
+| `bash gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug` | 492 JVM tests across 48 suites. Zero failed, errored or skipped. Both APKs assembled. Lint completed with 0 errors and 171 warnings. This includes the existing gallery, photo-only, publication freeze/retry, locked self-send and account-isolation regressions. |
+| `python -m unittest discover -s tests -p 'test_*.py'` | 20 passed. |
+| `python tools/check_readiness.py --validate-manifest` and `python tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json` | MANIFEST_VALID and PREFLIGHT_RECORD_VALID on the named branch. Zero blockers. |
+| `git diff --check` and `git diff d658ea4 --check` | Clean for the correction. Checking the entire feature against the #22 merge also reports one trailing blank line in the weekly log introduced by the initial feature commit. The correction session did not edit agent logs. |
+| `adb devices -l` | No devices listed. Connected instrumentation did not run. |
+
+Early setup attempts encountered a wrapper network error and concurrent Gradle cache locks. The regression runs used the pinned toolchain after provisioning. A first test harness reused provider roots across isolated application directories. The clean replay explicitly attached the manifest provider for each test. An intermediate full run also exposed a missing JUnit TemporaryFolder rule getter, which has been corrected. Neither setup failure counts as a behavioral reproduction.
 
 ## Remaining work
 
-- Physical device end-to-end verification (real camera capture -> S-04 preview -> S-06 review/send -> authorized S-07 detail display).
-- Independent peer review by User G.
-
-## Workspace and recovery
-
-- All implementation files and tests are committed or staged on branch `feature/52-system-camera-photo`.
-- On resume, verify branch `feature/52-system-camera-photo` against base `9fa1151b3f43ee0f0d9029785102c69faf9728a9` and rerun `py tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json`.
-
-## Next action
-
-- Push branch `feature/52-system-camera-photo` and open Draft PR for Issue #52.
-- User G to perform independent review. User J ongoing log: `docs/agent-logs/user-j/agent-log.md`.
+User J should record the tested SHA, device/API, camera app and backend configuration for real portrait and landscape captures, cancellation and replacement, photo-only and text-plus-photo send, locked self/recipient access, and authorized S-07 viewing. The JVM restart test restores Android's registry bundle into a fresh Activity/ViewModel and leaves an orphan on disk. OS process termination with a real external camera and OEM grant behavior still require device evidence. User G's independent approval is pending.
