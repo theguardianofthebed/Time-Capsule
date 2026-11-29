@@ -1,8 +1,10 @@
 package com.example.timecapsule.ui.draft
 
+import androidx.annotation.MainThread
 import android.content.Context
 import android.net.Uri
-import androidx.core.content.FileProvider
+import com.example.timecapsule.data.media.CameraStaging
+import kotlinx.coroutines.CoroutineStart
 import com.example.timecapsule.data.session.StorageSession
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -107,7 +109,8 @@ data class PendingCameraRequest(
     val capsuleId: String,
     val requestId: String,
     val stagingFile: File,
-    val contentUri: Uri
+    val contentUri: Uri,
+    val token: Long
 )
 
 /**
@@ -189,170 +192,157 @@ class CapsuleDraftViewModel(
         }
     }
 
-    /** Durably saves current editable draft fields before launching an external activity contract. */
-    private suspend fun persistPhotoDraftSuspend(released: RetainedOriginalPhoto? = null): Boolean {
+    /** Save the invocation snapshot under the draft mutex, using its original session for the commit. */
+    private suspend fun persistPhotoDraftSuspend(released: RetainedOriginalPhoto? = null, camera: PendingCameraRequest? = null): Boolean {
         val input = photoInput ?: return false
         val state = _uiState.value
         val uid = state.activeSessionUid ?: return false
-        val storageSession = StorageSession(observedSession, accountSessionManager::currentSession)
-        val capsuleId = state.capsuleId
-        val record = PhotoDraftRecord(capsuleId, state.title, state.text, state.originalPhoto, state.locationTarget, state.locationName)
+        val origin = observedSession
+        val session = StorageSession(origin, accountSessionManager::currentSession)
+        val record = PhotoDraftRecord(state.capsuleId, state.title, state.text, state.originalPhoto,
+            state.locationTarget, state.locationName)
+        fun current() = (camera == null || ownsCamera(camera)) && accountSessionManager.currentSession() == origin && observedSession == origin &&
+            _uiState.value.capsuleId == record.capsuleId && _uiState.value.activeSessionUid == uid
         return try {
             photoSaveMutex.withLock {
-                if (_uiState.value.activeSessionUid != uid ||
-                    accountSessionManager.currentSession().uid != uid ||
-                    accountSessionManager.currentSession() != observedSession ||
-                    _uiState.value.capsuleId != capsuleId) {
-                    return@withLock false
-                }
-                input.save(storageSession, uid, record)
+                if (!current()) return@withLock false
+                input.save(session, uid, record)
                 if (released != null && released != record.photo) {
-                    try {
-                        input.remove(released)
-                    } catch (_: Exception) {
-                        // Cleanup failure of released photo does not invalidate saved draft
-                    }
+                    try { input.remove(released) } catch (_: IOException) { /* Already committed. */ }
                 }
-                true
+                current()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: IOException) {
-            if (_uiState.value.activeSessionUid == uid) {
-                _uiState.update { it.copy(photoError = R.string.photo_save_failure) }
-            }
+        } catch (_: Exception) {
+            if (current()) _uiState.update { it.copy(photoError = R.string.photo_save_failure) }
             false
         }
     }
 
-    /** Captures editable fields now and queues their atomic save in UI event order. */
+    /** Enter the mutex queue and capture fields synchronously in the original UI event order. */
     private fun persistPhotoDraft(released: RetainedOriginalPhoto? = null) {
-        viewModelScope.launch {
-            persistPhotoDraftSuspend(released)
-        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { persistPhotoDraftSuspend(released) }
     }
 
     private var pendingCameraRequest: PendingCameraRequest? = null
+    private var cameraLease: CameraStaging.Lease? = null
+    /** Preparation, external capture, and import each have a single legal successor. */
+    private enum class CameraPhase { PREPARING, READY, LAUNCHED, IMPORTING }
+    private var cameraPhase: CameraPhase? = null
 
-    /** Returns currently active camera request if present for testing and lifecycle inspection. */
+    /** Configuration recreation rebinds only the request whose launcher actually ran. */
+    fun outstandingCameraId(): String? = pendingCameraRequest?.requestId?.takeIf { cameraPhase == CameraPhase.LAUNCHED }
+
+    /** The originating view and storage session must still own the same editable draft. */
+    private fun ownsCamera(request: PendingCameraRequest): Boolean =
+        pendingCameraRequest === request && observedSession == request.session && _uiState.value.editable &&
+            isCurrentPhotoOp(request.token, request.uid, request.capsuleId)
+
+    /** Exposes capture metadata to the external launcher and ownership regression tests. */
     fun getPendingCameraRequest(): PendingCameraRequest? = pendingCameraRequest
 
-    /** Overridable URI resolver for FileProvider handoff in unit tests. */
-    var fileProviderUriResolver: (Context, String, File) -> Uri = { context, authority, file ->
-        FileProvider.getUriForFile(context, authority, file)
-    }
-
-    /**
-     * Durably saves the editable draft before preparing a camera output URI for launch.
-     * Binds request ownership to current session generation, UID, capsule ID and output URI.
-     */
-    suspend fun prepareCameraLaunch(context: Context): Uri? {
+    /** Main-thread callers claim the output and busy state before the first suspension. */
+    @MainThread
+    suspend fun prepareCameraLaunch(context: Context): PendingCameraRequest? {
         val state = _uiState.value
-        if (!state.editable || state.photoBusy || pendingCameraRequest != null) return null
         val uid = state.activeSessionUid ?: return null
-        val currentSession = accountSessionManager.currentSession()
-        if (currentSession.uid != uid || currentSession != observedSession) return null
-
-        val saved = persistPhotoDraftSuspend()
-        if (!saved) return null
-
-        val latestState = _uiState.value
-        if (!latestState.editable || latestState.activeSessionUid != uid) return null
-
-        val stagingDir = File(context.cacheDir, "camera_staging")
-        if (!stagingDir.isDirectory && !stagingDir.mkdirs()) {
-            _uiState.update { it.copy(photoError = R.string.photo_io_failure) }
+        val origin = observedSession
+        if (!state.editable || state.photoBusy || pendingCameraRequest != null ||
+            origin.uid != uid || origin != accountSessionManager.currentSession()) return null
+        val id = UUID.randomUUID().toString()
+        val lease = try {
+            CameraStaging.create(context, uid, StorageSession(origin, accountSessionManager::currentSession), id)
+        } catch (_: Exception) {
+            if (origin == accountSessionManager.currentSession()) {
+                _uiState.update { it.copy(photoError = R.string.photo_io_failure) }
+            }
             return null
         }
-
-        val requestId = UUID.randomUUID().toString()
-        val stagingFile = File(stagingDir, "camera_$requestId.jpg")
-        val contentUri = try {
-            fileProviderUriResolver(
-                context,
-                "${context.packageName}.camera.fileprovider",
-                stagingFile
-            )
-        } catch (error: Exception) {
-            if (error is CancellationException) throw error
-            _uiState.update { it.copy(photoError = R.string.photo_io_failure) }
-            return null
-        }
-
-        val token = ++photoToken
-        val request = PendingCameraRequest(
-            session = currentSession,
-            uid = uid,
-            capsuleId = latestState.capsuleId,
-            requestId = requestId,
-            stagingFile = stagingFile,
-            contentUri = contentUri
-        )
+        val request = PendingCameraRequest(origin, uid, state.capsuleId, id, lease.file, lease.uri, ++photoToken)
+        cameraPhase = CameraPhase.PREPARING
+        cameraLease = lease
         pendingCameraRequest = request
         _uiState.update { it.copy(photoBusy = true, photoError = null) }
-        return contentUri
+        var prepared = false
+        try {
+            prepared = persistPhotoDraftSuspend(camera = request) && ownsCamera(request)
+            if (prepared) cameraPhase = CameraPhase.READY
+            return request.takeIf { prepared }
+        } finally {
+            if (!prepared && pendingCameraRequest === request) endCamera()
+        }
     }
 
-    /** Handles a camera launch exception or unstarted intent. */
-    fun cameraLaunchFailed(messageRes: Int = R.string.s04_camera_unavailable) {
-        val request = pendingCameraRequest
+    /** Called synchronously on main immediately before handing the URI to Android. */
+    @MainThread
+    fun claimCameraLaunch(request: PendingCameraRequest): Boolean {
+        if (!ownsCamera(request) || cameraPhase != CameraPhase.READY) return false
+        cameraPhase = CameraPhase.LAUNCHED
+        return true
+    }
+
+    /** A failed launch or departing screen may release only its own outstanding operation. */
+    fun cancelCamera(requestId: String, message: Int? = null) {
+        val request = pendingCameraRequest ?: return
+        if (requestId != request.requestId) return
+        endCamera(message)
+    }
+
+    /** Detaches the UI immediately. An importer already reading retains its own file lease. */
+    private fun endCamera(message: Int? = null) {
+        val request = pendingCameraRequest ?: return
         pendingCameraRequest = null
-        request?.stagingFile?.delete()
-        _uiState.update { it.copy(photoBusy = false, photoError = messageRes) }
+        cameraPhase = null
+        cameraLease?.let { CameraStaging.release(it) }
+        cameraLease = null
+        if (request.token == photoToken) {
+            photoToken++
+            _uiState.update { it.copy(photoBusy = false, photoError = message ?: it.photoError) }
+        }
     }
 
-    /**
-     * Evaluates camera completion, verifying request ownership before retaining or clearing state.
-     * Deletes staging file after import or cancellation.
-     */
-    fun onCameraResult(isSuccess: Boolean, input: PhotoDraftStorage) {
-        val request = pendingCameraRequest ?: run {
-            _uiState.update { it.copy(photoBusy = false) }
+    /** The registry key supplies the original request ID even if another camera launch has since started. */
+    @MainThread
+    fun onCameraResult(requestId: String, isSuccess: Boolean, input: PhotoDraftStorage) {
+        if (cameraPhase != CameraPhase.LAUNCHED) return
+        val request = pendingCameraRequest ?: return
+        if (request.requestId != requestId) return
+        cameraPhase = CameraPhase.IMPORTING
+        if (!ownsCamera(request) || !isSuccess) {
+            endCamera()
             return
         }
-        val token = photoToken
-        val uid = request.uid
-        val capsuleId = request.capsuleId
-        val storageSession = StorageSession(observedSession, accountSessionManager::currentSession)
-
-        if (!isCurrentPhotoOp(token, uid, capsuleId) || request.session != observedSession) {
-            request.stagingFile.delete()
-            pendingCameraRequest = null
-            _uiState.update { it.copy(photoBusy = false) }
+        val lease = cameraLease ?: return
+        try {
+            if (!CameraStaging.beginRead(lease)) {
+                endCamera()
+                return
+            }
+        } catch (_: SecurityException) {
+            endCamera(R.string.photo_access_denied)
             return
         }
-
-        if (!isSuccess) {
-            request.stagingFile.delete()
-            pendingCameraRequest = null
-            _uiState.update { it.copy(photoBusy = false) }
-            return
-        }
-
-        val stagingFile = request.stagingFile
-        if (!stagingFile.exists() || stagingFile.length() <= 0L) {
-            stagingFile.delete()
-            pendingCameraRequest = null
-            photoFailed(token, R.string.photo_io_failure)
-            return
-        }
-
-        val uriString = request.contentUri.toString()
-        viewModelScope.launch {
+        val session = StorageSession(request.session, accountSessionManager::currentSession)
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                selectPhotoInternal(input, uriString, storageSession, uid, capsuleId, token)
+                selectPhotoInternal(input, request.contentUri.toString(), session, request.uid, request.capsuleId, request.token)
             } finally {
-                stagingFile.delete()
-                if (pendingCameraRequest == request) {
-                    pendingCameraRequest = null
-                }
+                CameraStaging.release(lease, readerFinished = true)
+                if (pendingCameraRequest === request) endCamera()
             }
         }
     }
 
+    /** Permanent Activity disposal also releases a request that never received a result. */
+    override fun onCleared() {
+        endCamera()
+        super.onCleared()
+    }
+
     /** Retains provider content asynchronously and ignores obsolete selections or accounts. */
     fun selectPhoto(input: PhotoDraftStorage, uri: String) {
-        if (!_uiState.value.editable) return
+        if (!_uiState.value.editable || pendingCameraRequest != null) return
         val state = _uiState.value
         val uid = state.activeSessionUid ?: return
         val storageSession = StorageSession(observedSession, accountSessionManager::currentSession)
@@ -431,7 +421,7 @@ class CapsuleDraftViewModel(
                     localPhotoUri = input.file(photo).toURI().toString(),
                     photoName = "Photo",
                     photoSizeBytes = photo.sizeBytes,
-                    photoBusy = false
+                    photoBusy = pendingCameraRequest != null
                 )
             }
             retainedPhoto = null
@@ -486,7 +476,7 @@ class CapsuleDraftViewModel(
 
     /** Updates only the current request's error without replacing a previous valid selection. */
     private fun photoFailed(token: Long, message: Int) {
-        if (token == photoToken) _uiState.update { it.copy(photoBusy = false, photoError = message) }
+        if (token == photoToken && observedSession == accountSessionManager.currentSession()) _uiState.update { it.copy(photoBusy = false, photoError = message) }
     }
 
     init {
@@ -499,8 +489,9 @@ class CapsuleDraftViewModel(
         viewModelScope.launch {
             accountSessionManager.sessionTracker.observeSession().collect { session ->
                 val id = requestedId
-                if (id != null && session == accountSessionManager.currentSession() && session != observedSession) {
+                if ((id != null || pendingCameraRequest != null) && session == accountSessionManager.currentSession() && session != observedSession) {
                     resetSession(session, id)
+                    if (id == null && session.isAuthenticated) recoverPublicationState(restoreEditable = true)
                 }
             }
         }
@@ -540,6 +531,7 @@ class CapsuleDraftViewModel(
 
     /** Invalidate every pending callback before installing a clean state for this generation. */
     private fun resetSession(session: SessionSnapshot, target: String? = null) {
+        endCamera()
         observedSession = session
         photoToken++
         publicationToken++
@@ -556,21 +548,21 @@ class CapsuleDraftViewModel(
 
     /** Updates optional capsule title. */
     fun updateTitle(newTitle: String) {
-        if (!_uiState.value.editable) return
+        if (!_uiState.value.editable || pendingCameraRequest != null) return
         _uiState.update { it.copy(title = newTitle) }
         persistPhotoDraft()
     }
 
     /** Updates message body text. */
     fun updateText(newText: String) {
-        if (!_uiState.value.editable) return
+        if (!_uiState.value.editable || pendingCameraRequest != null) return
         _uiState.update { it.copy(text = newText) }
         persistPhotoDraft()
     }
 
     /** Removes attached photo. */
     fun removePhoto() {
-        if (!_uiState.value.editable) return
+        if (!_uiState.value.editable || pendingCameraRequest != null) return
         val previous = _uiState.value.originalPhoto
         photoToken++
         _uiState.update {
@@ -778,7 +770,7 @@ class CapsuleDraftViewModel(
 
     /** Updates target location coordinates and location name. */
     fun updateLocation(location: LocationTarget?, name: String?) {
-        if (!_uiState.value.editable) return
+        if (!_uiState.value.editable || pendingCameraRequest != null) return
         _uiState.update {
             it.copy(
                 locationTarget = location,
@@ -885,6 +877,7 @@ class CapsuleDraftViewModel(
             if (requestedId != null) return
             if (observedSession != currentSession) resetSession(currentSession)
         }
+        if (pendingCameraRequest != null && targetCapsuleId == null) return
         val backend = repository
         if (backend == null) {
             if (targetCapsuleId == null && restoreEditable) restorePhotoDraft()
@@ -946,6 +939,7 @@ class CapsuleDraftViewModel(
 
     /** Renders a frozen operation without revalidating an elapsed unlock time or restoring SENT text. */
     private fun applyRecovered(recovered: RecoveredPublication) {
+        endCamera()
         val operation = recovered.snapshot
         photoToken++
         activeLookupToken++
@@ -1022,7 +1016,7 @@ class CapsuleDraftViewModel(
         val backend = repository ?: return
         val state = _uiState.value
         val uid = state.activeSessionUid ?: return
-        if (!state.editable || state.photoBusy || requestedId != null || observedSession != accountSessionManager.currentSession()) return
+        if (!state.editable || state.photoBusy || pendingCameraRequest != null || requestedId != null || observedSession != accountSessionManager.currentSession()) return
         if (validateS05RecipientAndLocks() !is OperationResult.Success) {
             _uiState.update { it.copy(publicationMessage = R.string.publication_invalid) }
             return
@@ -1050,6 +1044,7 @@ class CapsuleDraftViewModel(
         capturedSession: SessionSnapshot,
         action: suspend (SessionSnapshot) -> OperationResult<String>
     ) {
+        endCamera()
         val token = ++publicationToken
         photoToken++
         activeLookupToken++
@@ -1206,9 +1201,8 @@ class CapsuleDraftViewModel(
     fun discardDraft() {
         if (!_uiState.value.editable) return
         val previous = _uiState.value.originalPhoto
+        endCamera()
         photoToken++
-        pendingCameraRequest?.stagingFile?.delete()
-        pendingCameraRequest = null
         val activeUid = accountSessionManager.currentSession().uid
         _uiState.value = CapsuleDraftUiState(activeSessionUid = activeUid)
         if (!activeUid.isNullOrBlank()) {

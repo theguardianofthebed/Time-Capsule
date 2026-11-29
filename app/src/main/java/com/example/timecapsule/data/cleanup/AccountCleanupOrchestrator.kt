@@ -11,6 +11,8 @@ import com.example.timecapsule.data.notification.UnlockNotificationCoordinator
 import com.example.timecapsule.data.publication.FrozenOperationJournal
 import com.example.timecapsule.domain.result.OperationResult
 import kotlinx.coroutines.CancellationException
+import com.example.timecapsule.data.media.CameraStaging
+import android.content.Context
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -50,7 +52,8 @@ class AccountCleanupOrchestrator(
     private val unlockNotificationCoordinator: UnlockNotificationCoordinator? = null,
     private val noBackupDir: File,
     private val frozenPhotosDir: File? = null,
-    private val cameraStagingDir: File? = null
+    private val cameraStagingDir: File? = null,
+    private val cameraContext: Context? = null
 ) {
 
     /** Connects auth transitions to the same durable store for marking, recovery and purging. */
@@ -190,15 +193,7 @@ class AccountCleanupOrchestrator(
 
         // Purge camera staging files
         try {
-            cameraStagingDir?.let { dir ->
-                if (dir.exists()) {
-                    dir.listFiles()?.forEach { file ->
-                        if (!file.delete() && file.exists()) {
-                            throw IOException("Cannot delete camera staging file: ${file.name}")
-                        }
-                    }
-                }
-            }
+            cameraStagingDir?.let { CameraStaging.sweep(it, cameraContext, cleanUid) }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             hasError = true
@@ -219,21 +214,6 @@ class AccountCleanupOrchestrator(
         } else {
             OperationResult.Unavailable(firstErrorMessage ?: "Account cleanup failed for $cleanUid")
         }
-    }
-
-    /** Cleans orphan camera staging files in foreground while preserving an active staging file in use. */
-    fun cleanupOrphanStaging(activeFile: File? = null) {
-        try {
-            cameraStagingDir?.let { dir ->
-                if (dir.exists()) {
-                    dir.listFiles()?.forEach { file ->
-                        if (activeFile == null || file.absolutePath != activeFile.absolutePath) {
-                            file.delete()
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {}
     }
 
     private fun pendingMarkerFile(): File = File(noBackupDir, PENDING_CLEANUP_FILE)

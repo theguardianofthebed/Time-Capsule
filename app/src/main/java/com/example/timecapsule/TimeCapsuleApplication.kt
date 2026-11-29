@@ -137,7 +137,8 @@ class TimeCapsuleApplication : Application() {
             unlockNotificationCoordinator = unlockNotificationCoordinator,
             noBackupDir = noBackupDir,
             frozenPhotosDir = File(noBackupDir, "frozen-photos"),
-            cameraStagingDir = cameraStagingDir
+            cameraStagingDir = cameraStagingDir,
+            cameraContext = context.applicationContext
         )
 
         val accountSessionManager = accountCleanupOrchestrator.sessionManager(authAdapter, firestoreAdapter, sessionTracker)
