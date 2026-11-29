@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Color
 import android.net.Uri
-import android.os.Looper
 import com.example.timecapsule.data.media.AndroidPhotoInput
 import com.example.timecapsule.ui.s07.S07CapsuleDetailFragment
 import kotlinx.coroutines.CompletableDeferred
@@ -56,7 +55,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 /**
@@ -103,7 +101,6 @@ class SystemCameraPhotoTest {
         val provider = requireNotNull(context.packageManager.resolveContentProvider(authority,
             android.content.pm.PackageManager.GET_META_DATA))
         Robolectric.buildContentProvider(FileProvider::class.java).create(provider)
-        CameraStaging.uriResolver = { _, auth, file -> Uri.parse("content://$auth/${file.name}") }
         sessionTracker = DefaultSessionTracker()
         sessionTracker.startSession("user-j-uid")
 
@@ -565,40 +562,33 @@ class SystemCameraPhotoTest {
             }
         }
 
-        viewModel.configurePhotos(input, restore = false)
         val request = captureForTest()
-        request.stagingFile.writeBytes(jpeg())
-
+        val bytes = jpeg()
+        request.stagingFile.writeBytes(bytes)
         viewModel.onCameraResult(request.requestId, true, input)
-        runCurrent()
-
-        saveReached.await() // Candidate has been retained and saved to the real draft journal
-
-        // Dispose originating ViewModel 1 without changing account session
+        saveReached.await()
+        val committed = requireNotNull(production.restore(request.uid))
+        val photo = requireNotNull(committed.photo)
         models.clear()
-        runCurrent()
-
-        // Resume the original import operation in ViewModel 1
+        val retiredState = viewModel.uiState.value
+        val fresh = CapsuleDraftViewModel(accountSessionManager)
+        fresh.configurePhotos(AndroidPhotoInput(context))
+        fresh.uiState.first { !it.photoBusy && it.originalPhoto == photo }
+        assertFalse(saveGate.isCompleted)
         saveGate.complete(Unit)
-        runCurrent()
-
-        // Create fresh ViewModel 2 for the same account session and restore from disk
-        val freshViewModel = CapsuleDraftViewModel(accountSessionManager)
-        freshViewModel.configurePhotos(production, restore = true)
-        testDispatcher.scheduler.advanceUntilIdle()
-        Shadows.shadowOf(Looper.getMainLooper()).idle()
-
-        println("Journal loaded = " + production.restore("user-j-uid"))
-        println("Fresh state = " + freshViewModel.uiState.value)
-
-        // Verify fresh ViewModel 2 restored the durably saved photo draft from disk
-        val restoredPhoto = freshViewModel.uiState.value.originalPhoto
-        assertNotNull(restoredPhoto)
-        assertTrue(production.file(restoredPhoto!!).exists())
+        awaitRelease(request.stagingFile)
+        val digest = MessageDigest.getInstance("SHA-256").digest(production.file(photo).readBytes())
+        assertEquals(photo.sha256, digest.joinToString("") { "%02x".format(it) })
+        assertTrue(bytes.contentEquals(production.file(photo).readBytes()))
+        assertEquals(committed, production.restore(request.uid))
+        assertEquals(photo, fresh.uiState.value.originalPhoto)
+        assertEquals(committed.capsuleId, fresh.uiState.value.capsuleId)
+        assertEquals(retiredState, viewModel.uiState.value)
     }
 
     /** URI revocation failure during account cleanup fails closed and keeps pending obligation marker. */
     @Test fun uriRevocationFailureDuringAccountCleanup_failsClosedAndKeepsPendingObligation() = runTest(testDispatcher) {
+        val cameraStagingDir = File(context.cacheDir, "camera_staging")
         cameraStagingDir.mkdirs()
         val file = File(cameraStagingDir, "camera_test.jpg").apply { writeBytes(jpeg()) }
 
@@ -634,6 +624,298 @@ class SystemCameraPhotoTest {
         assertTrue(result2 is OperationResult.Success)
         assertFalse(orchestrator.hasPendingCleanup())
         assertFalse(file.exists()) // Staging file deleted on successful retry
+    }
+
+    /** A failed provider lookup ends preparation before an output URI is returned. */
+    @Test fun missingManifestProviderCannotLaunch() = runTest(testDispatcher) {
+        val unconfigured = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getPackageName() = "test.no.registered.provider"
+        }
+        assertNull(viewModel.prepareCameraLaunch(unconfigured))
+        assertNull(viewModel.getPendingCameraRequest())
+        assertEquals(R.string.photo_io_failure, viewModel.uiState.value.photoError)
+    }
+
+    /** Only the provider controls declared MIME and permission to read a real staged JPEG. */
+    @Test fun importerRequiresProviderDeclaredMime() = runTest(testDispatcher) { verifyInputFailure(false) }
+
+    /** A denied provider read must retain its original error category. */
+    @Test fun importerPropagatesProviderReadDenial() = runTest(testDispatcher) { verifyInputFailure(true) }
+
+    /** Change one response of a controlled provider after verifying the actual manifest-backed read. */
+    private suspend fun verifyInputFailure(denyRead: Boolean) {
+        val request = captureForTest()
+        val original = jpeg()
+        request.stagingFile.writeBytes(original)
+        val uri = request.contentUri
+        assertEquals(FileProvider.getUriForFile(context, "${context.packageName}.camera.fileprovider", request.stagingFile), uri)
+        assertTrue(context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }.contentEquals(original))
+        val disk = AndroidPhotoInput(context)
+        val owner = StorageSession(request.session, accountSessionManager::currentSession)
+        val valid = disk.retain(owner, request.uid, request.capsuleId, uri.toString())
+        assertTrue(disk.file(valid).readBytes().contentEquals(original))
+
+        val fixture = object : android.content.ContentProvider() {
+            override fun onCreate() = true
+            override fun getType(uri: Uri) = if (denyRead) "image/jpeg" else null
+            override fun openFile(uri: Uri, mode: String): android.os.ParcelFileDescriptor {
+                if (denyRead) throw SecurityException("fixture read denied")
+                return android.os.ParcelFileDescriptor.open(request.stagingFile, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+            override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null
+            override fun insert(uri: Uri, values: android.content.ContentValues?) = null
+            override fun update(uri: Uri, values: android.content.ContentValues?, s: String?, a: Array<out String>?) = 0
+            override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
+        }
+        fixture.attachInfo(context, requireNotNull(context.packageManager.resolveContentProvider(uri.authority!!,
+            android.content.pm.PackageManager.GET_META_DATA)))
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(uri.authority!!, fixture)
+        val failure = runCatching { disk.retain(owner, request.uid, request.capsuleId, uri.toString()) }.exceptionOrNull()
+        if (denyRead) assertTrue("Provider read denial: ${failure?.javaClass?.simpleName}",
+            failure is SecurityException && failure.message == "fixture read denied")
+        else assertTrue("Missing provider MIME: ${failure?.javaClass?.simpleName}",
+            failure is com.example.timecapsule.data.media.InvalidOriginalPhotoException)
+    }
+
+    /** An application-context wrapper alters only the OS revocation outcome on this lease. */
+    private class RevocationContext(base: Context) : ContextWrapper(base) {
+        @Volatile var failing = false
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        override fun getApplicationContext(): Context = this
+        override fun revokeUriPermission(uri: Uri?, modeFlags: Int) {
+            attempts.incrementAndGet()
+            if (failing) throw SecurityException("fixture revoke denied")
+            super.revokeUriPermission(uri, modeFlags)
+        }
+    }
+
+    /** Uses the same staged directory and durable account-cleanup marker as the application. */
+    private fun cleaner(app: Context) = AccountCleanupOrchestrator(
+        DefaultLocalRetentionAdapter(File(noBackupDir, "retained")) { sessionTracker.currentSession() },
+        noBackupDir = noBackupDir, cameraStagingDir = File(app.cacheDir, "camera_staging"), cameraContext = app
+    )
+
+    /** The foreground can retry a retired grant; a still-active capture remains untouched. */
+    @Test fun retiredGrantRetainsFileAndForegroundRetriesWithoutDisturbingCapture() = runTest(testDispatcher) {
+        val app = RevocationContext(context)
+        val request = requireNotNull(viewModel.prepareCameraLaunch(app))
+        app.failing = true
+        viewModel.cancelCamera(request.requestId)
+        assertTrue("Keep the file for process-restart cleanup", request.stagingFile.exists())
+        val live = captureForTest()
+        val dir = live.stagingFile.parentFile!!
+        assertTrue(runCatching { CameraStaging.sweep(dir, app) }.isFailure)
+        app.failing = false
+        CameraStaging.sweep(dir, app)
+        assertFalse(request.stagingFile.exists())
+        assertTrue(live.stagingFile.isFile)
+    }
+
+    /** A missing file cannot hide an active lease's unrevoked grant from account cleanup. */
+    @Test fun accountRetirementRetriesRevocationEvenWithMissingOutput() = runTest(testDispatcher) {
+        val app = RevocationContext(context)
+        val request = requireNotNull(viewModel.prepareCameraLaunch(app))
+        assertTrue(request.stagingFile.delete())
+        assertTrue(request.stagingFile.parentFile!!.delete())
+        app.failing = true
+        val cleanup = cleaner(app)
+        repeat(2) {
+            val calls = app.attempts.get()
+            assertTrue(cleanup.cleanupAccount(request.uid) is OperationResult.Unavailable)
+            assertTrue(cleanup.hasPendingCleanup())
+            assertTrue(app.attempts.get() > calls)
+        }
+        app.failing = false
+        assertTrue(cleanup.cleanupAccount(request.uid) is OperationResult.Success)
+        assertFalse(cleanup.hasPendingCleanup())
+    }
+
+    /** A completed real import wakes retirement even if releasing its URI and path fails. */
+    @Test fun completedReaderDoesNotBlockRetirementOnFailedCleanup() = runTest(testDispatcher) {
+        val app = RevocationContext(context)
+        val disk = AndroidPhotoInput(app)
+        val request = requireNotNull(viewModel.prepareCameraLaunch(app))
+        assertTrue(viewModel.claimCameraLaunch(request))
+        request.stagingFile.writeBytes(jpeg())
+        val cleanup = cleaner(app)
+        val committed = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val input = object : PhotoDraftStorage by disk {
+            override suspend fun save(session: StorageSession, uid: String, draft: PhotoDraftRecord) {
+                disk.save(session, uid, draft)
+                // Keep a visible, undeletable path until the retry, independently of revocation.
+                assertTrue(request.stagingFile.delete())
+                assertTrue(request.stagingFile.mkdir())
+                File(request.stagingFile, "block").createNewFile()
+                app.failing = true
+                committed.complete(Unit)
+                finish.await()
+            }
+        }
+        viewModel.onCameraResult(request.requestId, true, input)
+        committed.await()
+        val retiring = async(Dispatchers.IO) {
+            kotlinx.coroutines.withTimeoutOrNull(4000L) { cleanup.cleanupAccount(request.uid) }
+        }
+        withContext(Dispatchers.IO) {
+            val deadline = System.nanoTime() + 2_000_000_000L
+            while (!cleanup.hasPendingCleanup() && System.nanoTime() < deadline) Thread.sleep(2)
+        }
+        assertFalse(retiring.isCompleted)
+        finish.complete(Unit)
+        val result = retiring.await()
+        assertTrue("Retirement must return its failure", result is OperationResult.Unavailable)
+        assertTrue(cleanup.hasPendingCleanup())
+        app.failing = false
+        File(request.stagingFile, "block").delete()
+        assertTrue(cleanup.cleanupAccount(request.uid) is OperationResult.Success)
+        assertFalse(cleanup.hasPendingCleanup())
+    }
+
+    /** Cancel during a real retain; the old operation cannot paint or journal over a newer capture. */
+    @Test fun canceledImportInSameDraftCannotChangePhotoJournalOrUi() = runTest(testDispatcher) {
+        val disk = AndroidPhotoInput(context)
+        viewModel = CapsuleDraftViewModel(accountSessionManager)
+        viewModel.configurePhotos(disk, restore = false)
+        val first = captureForTest()
+        val originalRecord = disk.restore(first.uid)
+        first.stagingFile.writeBytes(jpeg())
+        val copied = CompletableDeferred<RetainedOriginalPhoto>()
+        val resume = CompletableDeferred<Unit>()
+        val input = object : PhotoDraftStorage by disk {
+            override suspend fun retain(session: StorageSession, uid: String, capsuleId: String, uri: String): RetainedOriginalPhoto {
+                val photo = disk.retain(session, uid, capsuleId, uri)
+                copied.complete(photo)
+                resume.await()
+                return photo
+            }
+        }
+        viewModel.onCameraResult(first.requestId, true, input)
+        val candidate = copied.await()
+        viewModel.cancelCamera(first.requestId)
+        val afterCancel = viewModel.uiState.value
+        resume.complete(Unit)
+        awaitRelease(first.stagingFile)
+        assertEquals(afterCancel, viewModel.uiState.value)
+        assertEquals(originalRecord, disk.restore(first.uid))
+        assertFalse(disk.file(candidate).exists())
+        val next = captureForTest()
+        assertEquals(first.capsuleId, next.capsuleId)
+    }
+
+    /** A late I/O error cannot reset a newer capture's busy state or replace its error message. */
+    @Test fun canceledReaderFailureCannotDisturbNewCapture() = runTest(testDispatcher) {
+        val old = captureForTest()
+        old.stagingFile.writeBytes(jpeg())
+        val resume = CompletableDeferred<Unit>()
+        val input = object : PhotoDraftStorage by AndroidPhotoInput(context) {
+            override suspend fun retain(session: StorageSession, uid: String, capsuleId: String, uri: String): RetainedOriginalPhoto {
+                resume.await()
+                throw IOException("fixture interrupted read")
+            }
+        }
+        viewModel.onCameraResult(old.requestId, true, input)
+        viewModel.cancelCamera(old.requestId)
+        val next = captureForTest()
+        assertEquals(old.capsuleId, next.capsuleId)
+        val state = viewModel.uiState.value
+        resume.complete(Unit)
+        awaitRelease(old.stagingFile)
+        assertTrue(state.photoBusy)
+        assertEquals(state, viewModel.uiState.value)
+        assertEquals(next, viewModel.getPendingCameraRequest())
+        assertTrue(next.stagingFile.isFile)
+    }
+
+    /** A real journal write failure after successful decoding leaves the previous record and bytes usable. */
+    @Test fun failedJournalReplacementKeepsPreviouslyAdoptedOriginal() = runTest(testDispatcher) {
+        val disk = AndroidPhotoInput(context)
+        viewModel = CapsuleDraftViewModel(accountSessionManager)
+        viewModel.configurePhotos(disk, restore = false)
+        val first = captureForTest()
+        first.stagingFile.writeBytes(jpeg())
+        viewModel.onCameraResult(first.requestId, true, disk)
+        viewModel.uiState.first { !it.photoBusy }
+        val previous = requireNotNull(disk.restore(first.uid))
+        val original = requireNotNull(previous.photo)
+        val next = captureForTest()
+        next.stagingFile.writeBytes(jpeg())
+        val journalDir = File(context.noBackupFilesDir, "photo-drafts")
+        val backup = File(context.noBackupFilesDir, "held-test-journal")
+        lateinit var candidate: File
+        val unavailable = object : PhotoDraftStorage by disk {
+            override suspend fun save(session: StorageSession, uid: String, draft: PhotoDraftRecord) {
+                candidate = disk.file(requireNotNull(draft.photo))
+                assertTrue(journalDir.renameTo(backup))
+                try {
+                    journalDir.createNewFile()
+                    disk.save(session, uid, draft)
+                } finally {
+                    assertTrue(journalDir.delete())
+                    assertTrue(backup.renameTo(journalDir))
+                }
+            }
+        }
+        viewModel.onCameraResult(next.requestId, true, unavailable)
+        viewModel.uiState.first { !it.photoBusy }
+        assertEquals(R.string.photo_io_failure, viewModel.uiState.value.photoError)
+        assertEquals(previous, disk.restore(first.uid))
+        assertEquals(original, viewModel.uiState.value.originalPhoto)
+        assertTrue(disk.file(original).readBytes().contentEquals(jpeg()))
+        assertFalse(candidate.exists())
+    }
+
+    /** A closed model cannot cross the atomic journal commit after suspension inside save(). */
+    @Test fun disposalBeforeDiskCommitCannotPublishCandidate() = runTest(testDispatcher) {
+        verifyInvalidationBeforeDiskCommit(dispose = true)
+    }
+
+    /** Canceling an operation in the same draft also invalidates a write queued at the disk boundary. */
+    @Test fun explicitCancellationBeforeDiskCommitCannotPublishCandidate() = runTest(testDispatcher) {
+        verifyInvalidationBeforeDiskCommit(dispose = false)
+    }
+
+    /** Delay only the real journal write. Count every actual candidate commit, including later rollbacks. */
+    private suspend fun verifyInvalidationBeforeDiskCommit(dispose: Boolean) {
+        val models = ViewModelStore()
+        val owner = object : ViewModelStoreOwner { override val viewModelStore = models }
+        viewModel = ViewModelProvider(owner, ViewModelFactory(accountSessionManager, context,
+            restorePhotoDraft = false))[CapsuleDraftViewModel::class.java]
+        val disk = AndroidPhotoInput(context)
+        val request = captureForTest()
+        val previous = disk.restore(request.uid)
+        request.stagingFile.writeBytes(jpeg())
+        val saving = CompletableDeferred<RetainedOriginalPhoto>()
+        val resume = CompletableDeferred<Unit>()
+        var commits = 0
+        val delayed = object : PhotoDraftStorage by disk {
+            override suspend fun save(session: StorageSession, uid: String, draft: PhotoDraftRecord) {
+                if (draft.photo != null) {
+                    saving.complete(draft.photo)
+                    resume.await()
+                }
+                disk.save(session, uid, draft)
+                if (draft.photo != null) commits++
+            }
+        }
+        viewModel.onCameraResult(request.requestId, true, delayed)
+        val candidate = saving.await()
+        if (dispose) models.clear() else viewModel.cancelCamera(request.requestId)
+        resume.complete(Unit)
+        awaitRelease(request.stagingFile)
+        assertEquals(0, commits)
+        assertEquals(previous, disk.restore(request.uid))
+        assertFalse(disk.file(candidate).exists())
+    }
+
+    /** Drain dispatched continuations until the importer's real I/O cleanup completes. */
+    private suspend fun awaitRelease(file: File) {
+        withContext(Dispatchers.IO) {
+            val deadline = System.nanoTime() + 4_000_000_000L
+            while (file.exists() && System.nanoTime() < deadline) Thread.sleep(2)
+        }
+        assertFalse("Importer did not release staging", file.exists())
     }
 
     private class FakeAuthAdapter(initialUid: String?) : AuthAdapter {

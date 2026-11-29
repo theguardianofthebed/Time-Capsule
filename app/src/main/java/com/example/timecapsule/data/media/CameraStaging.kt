@@ -7,28 +7,22 @@ import androidx.core.content.FileProvider
 import com.example.timecapsule.data.session.StorageSession
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
 
-/** Only lives in this process. The next foreground sweep treats files from a dead process as abandoned. */
+/** Tracks live outputs and unfinished cleanup in this process. Disk orphans are swept on foreground entry. */
 internal object CameraStaging {
     const val FLAGS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-    private val active = mutableMapOf<File, Lease>()
+    private val leases = mutableMapOf<File, Lease>()
 
-    /** A lease owns one external output and keeps it readable until the importer finishes. */
-    class Lease(val context: Context, val uid: String, val file: File, val uri: Uri) {
-        var reading = false
-        val finished = CompletableDeferred<Unit>()
+    /** A reader, grant and file have separate lifetimes. All mutable fields use the storage-session lock. */
+    class Lease(val context: Context, val uid: String, val file: File, val uri: Uri, val session: StorageSession) {
+        var retired = false
+        var reader: CompletableDeferred<Unit>? = null
+        var needsFinalRevoke = true
     }
 
-    var uriResolver: (Context, String, File) -> Uri = { context, authority, file ->
-        try {
-            FileProvider.getUriForFile(context, authority, file)
-        } catch (_: Exception) {
-            Uri.parse("content://$authority/${file.name}")
-        }
-    }
-
-    /** Uses the same generation lock as account transitions when creating the private output. */
+    /** Claims only a real FileProvider output under the current account generation. */
     fun create(context: Context, uid: String, session: StorageSession, id: String): Lease =
         synchronized(StorageSession.lock) {
             session.requireOwner(uid)
@@ -36,86 +30,92 @@ internal object CameraStaging {
             val directory = File(app.cacheDir, "camera_staging")
             if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot create camera directory.")
             val file = File(directory, "camera_$id.jpg")
-            val uri = uriResolver(app, "${app.packageName}.camera.fileprovider", file)
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.camera.fileprovider", file)
             if (!file.createNewFile()) throw IOException("Cannot create camera output.")
-            Lease(app, uid, file, uri).also { active[file] = it }
+            Lease(app, uid, file, uri, session).also { leases[file] = it }
         }
 
-    /** Revoke the external writer before the private reader starts; consume each lease at most once. */
+    /** Revokes the external writer before admitting the single private reader. */
     fun beginRead(lease: Lease): Boolean = synchronized(StorageSession.lock) {
-        if (active[lease.file] !== lease || lease.reading) return@synchronized false
+        if (leases[lease.file] !== lease || lease.retired || lease.reader != null) return@synchronized false
         lease.context.revokeUriPermission(lease.uri, FLAGS)
-        lease.reading = true
+        lease.reader = CompletableDeferred()
         true
     }
 
-    /** Invalidation cannot delete a source underneath an importer. Its finally block releases that lease. */
-    fun release(lease: Lease, readerFinished: Boolean = false): Boolean = synchronized(StorageSession.lock) {
-        if (active[lease.file] !== lease || (lease.reading && !readerFinished)) return@synchronized false
-        var revoked = false
-        var deleted = false
-        try {
-            lease.context.revokeUriPermission(lease.uri, FLAGS)
-            revoked = true
-        } catch (_: Exception) {
-            // Revocation failed; keep lease so sweep or next attempt can retry
-        }
-        try {
-            if (lease.file.exists()) {
-                deleted = lease.file.delete() || !lease.file.exists()
-            } else {
-                deleted = true
+    /** Prevent any later protected write using this operation's handle. An existing reader may still finish. */
+    private fun retire(lease: Lease) {
+        lease.session.invalidate()
+        lease.retired = true
+    }
+
+    /** Remove the lease only after revocation and deletion both succeeded, even if the path was already absent. */
+    private fun cleanRetired(lease: Lease) {
+        if (lease.needsFinalRevoke) {
+            try {
+                lease.context.revokeUriPermission(lease.uri, FLAGS)
+            } catch (error: RuntimeException) {
+                throw IOException("Cannot revoke camera output access.", error)
             }
-        } catch (_: Exception) {
-            // Deletion failed
+            lease.needsFinalRevoke = false
         }
-        if (revoked && deleted) {
-            active.remove(lease.file)
-            lease.finished.complete(Unit)
-            true
-        } else {
-            false
+        Files.deleteIfExists(lease.file.toPath())
+        leases.remove(lease.file)
+    }
+
+    /** Detach immediately; a failed final revoke or unlink stays in the map for a checked sweep. */
+    fun release(lease: Lease, readerFinished: Boolean = false) = synchronized(StorageSession.lock) {
+        if (leases[lease.file] !== lease) return@synchronized
+        retire(lease)
+        if (readerFinished) {
+            val reader = lease.reader
+            lease.reader = null
+            reader?.complete(Unit)
+        }
+        if (lease.reader == null) {
+            try {
+                cleanRetired(lease)
+            } catch (_: SecurityException) {
+                // Android denied access to the file. Keep the lease for the next checked sweep.
+            } catch (_: IOException) {
+                // Keep the pending grant or unlink until a foreground or account sweep succeeds.
+            }
         }
     }
 
-    /** Reclaims only camera files. Account retirement waits for its outstanding readers before succeeding. */
+    /** Check in-memory obligations independently of disk enumeration. Account retirement also joins its readers. */
     suspend fun sweep(directory: File, context: Context?, retiredUid: String? = null) {
-        val readers = synchronized(StorageSession.lock) {
-            if (!directory.exists()) return@synchronized emptyList<CompletableDeferred<Unit>>()
-            val files = directory.listFiles() ?: throw IOException("Cannot enumerate camera staging.")
-            val waiting = mutableListOf<CompletableDeferred<Unit>>()
-            for (file in files) {
-                val lease = active[file]
-                if (lease != null) {
-                    if (retiredUid == null) continue
-                    if (lease.uid != retiredUid) continue
-                    if (lease.reading) {
-                        waiting += lease.finished
-                        continue
+        do {
+            val readers = synchronized(StorageSession.lock) {
+                val waiting = mutableListOf<CompletableDeferred<Unit>>()
+                for (lease in leases.values.filter { it.file.parentFile == directory }) {
+                    if (retiredUid != null) {
+                        if (lease.uid != retiredUid) continue
+                        retire(lease)
                     }
-                    val released = release(lease, readerFinished = true)
-                    if (!released) {
-                        throw IOException("Failed to release camera staging file: ${file.name}")
-                    }
-                } else {
-                    if (context != null && file.isFile) {
-                        try {
-                            val uri = uriResolver(context, "${context.packageName}.camera.fileprovider", file)
-                            context.revokeUriPermission(uri, FLAGS)
-                        } catch (e: Exception) {
-                            throw IOException("Failed to revoke URI permission for orphan camera file: ${file.name}", e)
+                    if (!lease.retired) continue
+                    val reader = lease.reader
+                    if (reader == null) cleanRetired(lease)
+                    else if (retiredUid != null) waiting += reader
+                }
+                if (directory.exists()) {
+                    val files = directory.listFiles() ?: throw IOException("Cannot enumerate camera staging.")
+                    for (file in files) {
+                        if (file in leases) continue
+                        if (context != null && file.isFile) {
+                            try {
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.camera.fileprovider", file)
+                                context.revokeUriPermission(uri, FLAGS)
+                            } catch (error: RuntimeException) {
+                                throw IOException("Cannot revoke abandoned camera output access.", error)
+                            }
                         }
-                    }
-                    if (file.exists() && !file.delete()) {
-                        throw IOException("Failed to remove orphan camera file: ${file.name}")
+                        Files.deleteIfExists(file.toPath())
                     }
                 }
+                waiting
             }
-            waiting
-        }
-        if (readers.isNotEmpty()) {
             readers.forEach { it.await() }
-            sweep(directory, context, retiredUid)
-        }
+        } while (readers.isNotEmpty())
     }
 }

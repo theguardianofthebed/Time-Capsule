@@ -200,7 +200,11 @@ class CapsuleDraftViewModel(
         val state = _uiState.value
         val uid = state.activeSessionUid ?: return false
         val origin = observedSession
-        val session = StorageSession(origin, accountSessionManager::currentSession)
+        val session = if (camera == null) {
+            StorageSession(origin, accountSessionManager::currentSession)
+        } else {
+            cameraLease?.session ?: return false
+        }
         val record = PhotoDraftRecord(state.capsuleId, state.title, state.text, state.originalPhoto,
             state.locationTarget, state.locationName)
         fun current() = (camera == null || ownsCamera(camera)) && accountSessionManager.currentSession() == origin && observedSession == origin &&
@@ -250,7 +254,7 @@ class CapsuleDraftViewModel(
         val state = _uiState.value
         val uid = state.activeSessionUid ?: return null
         val origin = observedSession
-        if (!state.editable || state.photoBusy || pendingCameraRequest != null ||
+        if (isCleared || !state.editable || state.photoBusy || pendingCameraRequest != null ||
             origin.uid != uid || origin != accountSessionManager.currentSession()) return null
         val id = UUID.randomUUID().toString()
         val lease = try {
@@ -299,7 +303,8 @@ class CapsuleDraftViewModel(
         cameraLease?.let { CameraStaging.release(it) }
         cameraLease = null
         if (request.token == photoToken) {
-            _uiState.update { it.copy(photoBusy = false, photoError = message ?: it.photoError) }
+            photoToken++
+            if (!isCleared) _uiState.update { it.copy(photoBusy = false, photoError = message ?: it.photoError) }
         }
     }
 
@@ -323,6 +328,9 @@ class CapsuleDraftViewModel(
         } catch (_: SecurityException) {
             endCamera(R.string.photo_access_denied)
             return
+        } catch (_: RuntimeException) {
+            endCamera(R.string.photo_io_failure)
+            return
         }
         val session = StorageSession(request.session, accountSessionManager::currentSession)
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -331,7 +339,7 @@ class CapsuleDraftViewModel(
                 // Finish accounting for that candidate. The token and StorageSession still gate adoption.
                 withContext(NonCancellable) {
                     selectPhotoInternal(input, request.contentUri.toString(), session,
-                        request.uid, request.capsuleId, request.token)
+                        request.uid, request.capsuleId, request.token, lease.session)
                 }
             } finally {
                 CameraStaging.release(lease, readerFinished = true)
@@ -369,13 +377,15 @@ class CapsuleDraftViewModel(
         storageSession: StorageSession,
         uid: String,
         capsuleId: String,
-        token: Long
+        token: Long,
+        adoptionSession: StorageSession = storageSession
     ) {
+        fun ownsSelection() = isCurrentPhotoOp(token, uid, capsuleId) && _uiState.value.editable
         var retainedPhoto: RetainedOriginalPhoto? = null
         try {
-            val photo = input.retain(storageSession, uid, capsuleId, uri)
+            val photo = input.retain(adoptionSession, uid, capsuleId, uri)
             retainedPhoto = photo
-            if (!isCurrentPhotoOp(token, uid, capsuleId)) {
+            if (!ownsSelection()) {
                 input.remove(photo)
                 retainedPhoto = null
                 return
@@ -383,25 +393,26 @@ class CapsuleDraftViewModel(
             var saveSuccess = false
             var previousPhoto: RetainedOriginalPhoto? = null
             photoSaveMutex.withLock {
-                if (!isCurrentPhotoOp(token, uid, capsuleId)) {
+                if (!ownsSelection()) {
                     return@withLock
                 }
                 val latestState = _uiState.value
                 previousPhoto = latestState.originalPhoto
                 val record = PhotoDraftRecord(capsuleId, latestState.title, latestState.text, photo, latestState.locationTarget, latestState.locationName)
                 try {
-                    input.save(storageSession, uid, record)
+                    input.save(adoptionSession, uid, record)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     return@withLock
                 }
-                val saveValid = accountSessionManager.currentSession() == observedSession &&
-                    accountSessionManager.currentSession().uid == uid &&
-                    _uiState.value.activeSessionUid == uid &&
-                    _uiState.value.capsuleId == capsuleId &&
-                    (isCurrentPhotoOp(token, uid, capsuleId) || isCleared)
-                if (saveValid) {
+                if (isCleared) {
+                    // The journal committed before disposal invalidated this write handle.
+                    // The replacement model owns that record. Leave its UI, journal and candidate alone.
+                    retainedPhoto = null
+                    return
+                }
+                if (ownsSelection()) {
                     saveSuccess = true
                 } else {
                     try {
@@ -415,7 +426,7 @@ class CapsuleDraftViewModel(
                     }
                 }
             }
-            if (!saveSuccess) {
+            if (!saveSuccess || !ownsSelection()) {
                 val removePhoto = try {
                     val currentInJournal = input.restore(uid)
                     currentInJournal?.photo != photo
@@ -490,7 +501,7 @@ class CapsuleDraftViewModel(
 
     /** Updates only the current request's error without replacing a previous valid selection. */
     private fun photoFailed(token: Long, message: Int) {
-        if (token == photoToken && observedSession == accountSessionManager.currentSession()) _uiState.update { it.copy(photoBusy = false, photoError = message) }
+        if (!isCleared && token == photoToken && observedSession == accountSessionManager.currentSession()) _uiState.update { it.copy(photoBusy = false, photoError = message) }
     }
 
     init {
