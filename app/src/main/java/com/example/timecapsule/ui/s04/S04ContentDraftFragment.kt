@@ -21,6 +21,7 @@ import com.example.timecapsule.databinding.FragmentS04ContentDraftBinding
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.ui.ViewModelFactory
 import com.example.timecapsule.ui.draft.CapsuleDraftViewModel
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 
@@ -53,6 +54,12 @@ class S04ContentDraftFragment : Fragment() {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.selectPhoto(photoInput, uri.toString())
+    }
+
+    private val takePictureLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { isSuccess ->
+        viewModel.onCameraResult(isSuccess, photoInput)
     }
 
     /** Inflates the content form and selected-photo preview. */
@@ -118,15 +125,52 @@ class S04ContentDraftFragment : Fragment() {
         })
     }
 
-    /** Launches one-image selection and handles editable draft actions without publishing. */
+    /** Displays options for attaching a photo via gallery picker or taking a new photo with system camera. */
+    private fun showPhotoChoiceDialog() {
+        val state = viewModel.uiState.value
+        if (!state.editable || state.photoBusy) return
+
+        val builder = MaterialAlertDialogBuilder(requireContext())
+        builder.setTitle(R.string.s04_photo_dialog_title)
+        val options = arrayOf(
+            getString(R.string.s04_photo_option_choose),
+            getString(R.string.s04_photo_option_take)
+        )
+        builder.setItems(options) { dialog, which ->
+            when (which) {
+                0 -> launchPhotoPicker()
+                1 -> launchCamera()
+            }
+            dialog.dismiss()
+        }
+        builder.show()
+    }
+
+    private fun launchPhotoPicker() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } else {
+            documentLauncher.launch(arrayOf("image/jpeg", "image/png"))
+        }
+    }
+
+    private fun launchCamera() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val uri = viewModel.prepareCameraLaunch(requireContext())
+            if (uri != null) {
+                try {
+                    takePictureLauncher.launch(uri)
+                } catch (_: Exception) {
+                    viewModel.cameraLaunchFailed(R.string.s04_camera_unavailable)
+                }
+            }
+        }
+    }
+
+    /** Launches choice dialog for photo acquisition and handles editable draft actions. */
     private fun setupClickListeners() {
         binding.btnAttachPhoto.setOnClickListener {
-            // Older devices use OPEN_DOCUMENT; the private copy removes future URI dependency.
-            if (Build.VERSION.SDK_INT >= 33) {
-                photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            } else {
-                documentLauncher.launch(arrayOf("image/jpeg", "image/png"))
-            }
+            showPhotoChoiceDialog()
         }
 
         binding.btnRemovePhoto.setOnClickListener {

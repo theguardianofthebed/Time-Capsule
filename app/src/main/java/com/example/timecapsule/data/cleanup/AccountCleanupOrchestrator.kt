@@ -49,7 +49,8 @@ class AccountCleanupOrchestrator(
     private val photoDraftJournal: PhotoDraftJournal? = null,
     private val unlockNotificationCoordinator: UnlockNotificationCoordinator? = null,
     private val noBackupDir: File,
-    private val frozenPhotosDir: File? = null
+    private val frozenPhotosDir: File? = null,
+    private val cameraStagingDir: File? = null
 ) {
 
     /** Connects auth transitions to the same durable store for marking, recovery and purging. */
@@ -187,6 +188,23 @@ class AccountCleanupOrchestrator(
             if (firstErrorMessage == null) firstErrorMessage = "Frozen photo upload cleanup failed: ${e.message}"
         }
 
+        // Purge camera staging files
+        try {
+            cameraStagingDir?.let { dir ->
+                if (dir.exists()) {
+                    dir.listFiles()?.forEach { file ->
+                        if (!file.delete() && file.exists()) {
+                            throw IOException("Cannot delete camera staging file: ${file.name}")
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            hasError = true
+            if (firstErrorMessage == null) firstErrorMessage = "Camera staging cleanup failed: ${e.message}"
+        }
+
         // Invalidate notifications and cancel alerts
         try {
             unlockNotificationCoordinator?.invalidateAccount(cleanUid)
@@ -201,6 +219,21 @@ class AccountCleanupOrchestrator(
         } else {
             OperationResult.Unavailable(firstErrorMessage ?: "Account cleanup failed for $cleanUid")
         }
+    }
+
+    /** Cleans orphan camera staging files in foreground while preserving an active staging file in use. */
+    fun cleanupOrphanStaging(activeFile: File? = null) {
+        try {
+            cameraStagingDir?.let { dir ->
+                if (dir.exists()) {
+                    dir.listFiles()?.forEach { file ->
+                        if (activeFile == null || file.absolutePath != activeFile.absolutePath) {
+                            file.delete()
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     private fun pendingMarkerFile(): File = File(noBackupDir, PENDING_CLEANUP_FILE)

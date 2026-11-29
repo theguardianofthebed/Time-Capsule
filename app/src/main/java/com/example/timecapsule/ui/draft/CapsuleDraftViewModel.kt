@@ -1,5 +1,8 @@
 package com.example.timecapsule.ui.draft
 
+import android.content.Context
+import android.net.Uri
+import androidx.core.content.FileProvider
 import com.example.timecapsule.data.session.StorageSession
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,11 +12,14 @@ import com.example.timecapsule.data.media.PhotoDraftStorage
 import com.example.timecapsule.data.media.PhotoDraftRecord
 import com.example.timecapsule.domain.model.RetainedOriginalPhoto
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 import java.io.IOException
 import com.example.timecapsule.data.AccountSessionManager
 import com.example.timecapsule.data.CapsuleRepository
@@ -94,6 +100,16 @@ data class CapsuleDraftUiState(
         get() = !statusOnly && publicationPhase == null && !publicationBusy && !recoveryBusy && !recoveryBlocked
 }
 
+/** Holds in-flight camera capture request bound to session, UID, capsule ID and output URI. */
+data class PendingCameraRequest(
+    val session: SessionSnapshot,
+    val uid: String,
+    val capsuleId: String,
+    val requestId: String,
+    val stagingFile: File,
+    val contentUri: Uri
+)
+
 /**
  * ViewModel managing the shared draft state for S-04 (Content), S-05 (Recipient & Locks), and S-06 (Review).
  * Preserves draft state across navigation, enforces recipient lookup and explicit confirmation,
@@ -173,37 +189,162 @@ class CapsuleDraftViewModel(
         }
     }
 
-    /** Captures editable fields now and queues their atomic save in UI event order. */
-    private fun persistPhotoDraft(released: RetainedOriginalPhoto? = null) {
-        val input = photoInput ?: return
+    /** Durably saves current editable draft fields before launching an external activity contract. */
+    private suspend fun persistPhotoDraftSuspend(released: RetainedOriginalPhoto? = null): Boolean {
+        val input = photoInput ?: return false
         val state = _uiState.value
-        val uid = state.activeSessionUid ?: return
+        val uid = state.activeSessionUid ?: return false
         val storageSession = StorageSession(observedSession, accountSessionManager::currentSession)
         val capsuleId = state.capsuleId
         val record = PhotoDraftRecord(capsuleId, state.title, state.text, state.originalPhoto, state.locationTarget, state.locationName)
-        viewModelScope.launch {
-            try {
-                photoSaveMutex.withLock {
-                    if (_uiState.value.activeSessionUid != uid ||
-                        accountSessionManager.currentSession().uid != uid ||
-                        accountSessionManager.currentSession() != observedSession ||
-                        _uiState.value.capsuleId != capsuleId) {
-                        return@withLock
-                    }
-                    input.save(storageSession, uid, record)
-                    if (released != null && released != record.photo) {
-                        try {
-                            input.remove(released)
-                        } catch (_: Exception) {
-                            // Cleanup failure of released photo does not invalidate saved draft
-                        }
+        return try {
+            photoSaveMutex.withLock {
+                if (_uiState.value.activeSessionUid != uid ||
+                    accountSessionManager.currentSession().uid != uid ||
+                    accountSessionManager.currentSession() != observedSession ||
+                    _uiState.value.capsuleId != capsuleId) {
+                    return@withLock false
+                }
+                input.save(storageSession, uid, record)
+                if (released != null && released != record.photo) {
+                    try {
+                        input.remove(released)
+                    } catch (_: Exception) {
+                        // Cleanup failure of released photo does not invalidate saved draft
                     }
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: IOException) {
-                if (_uiState.value.activeSessionUid == uid) {
-                    _uiState.update { it.copy(photoError = R.string.photo_save_failure) }
+                true
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: IOException) {
+            if (_uiState.value.activeSessionUid == uid) {
+                _uiState.update { it.copy(photoError = R.string.photo_save_failure) }
+            }
+            false
+        }
+    }
+
+    /** Captures editable fields now and queues their atomic save in UI event order. */
+    private fun persistPhotoDraft(released: RetainedOriginalPhoto? = null) {
+        viewModelScope.launch {
+            persistPhotoDraftSuspend(released)
+        }
+    }
+
+    private var pendingCameraRequest: PendingCameraRequest? = null
+
+    /** Returns currently active camera request if present for testing and lifecycle inspection. */
+    fun getPendingCameraRequest(): PendingCameraRequest? = pendingCameraRequest
+
+    /** Overridable URI resolver for FileProvider handoff in unit tests. */
+    var fileProviderUriResolver: (Context, String, File) -> Uri = { context, authority, file ->
+        FileProvider.getUriForFile(context, authority, file)
+    }
+
+    /**
+     * Durably saves the editable draft before preparing a camera output URI for launch.
+     * Binds request ownership to current session generation, UID, capsule ID and output URI.
+     */
+    suspend fun prepareCameraLaunch(context: Context): Uri? {
+        val state = _uiState.value
+        if (!state.editable || state.photoBusy || pendingCameraRequest != null) return null
+        val uid = state.activeSessionUid ?: return null
+        val currentSession = accountSessionManager.currentSession()
+        if (currentSession.uid != uid || currentSession != observedSession) return null
+
+        val saved = persistPhotoDraftSuspend()
+        if (!saved) return null
+
+        val latestState = _uiState.value
+        if (!latestState.editable || latestState.activeSessionUid != uid) return null
+
+        val stagingDir = File(context.cacheDir, "camera_staging")
+        if (!stagingDir.isDirectory && !stagingDir.mkdirs()) {
+            _uiState.update { it.copy(photoError = R.string.photo_io_failure) }
+            return null
+        }
+
+        val requestId = UUID.randomUUID().toString()
+        val stagingFile = File(stagingDir, "camera_$requestId.jpg")
+        val contentUri = try {
+            fileProviderUriResolver(
+                context,
+                "${context.packageName}.camera.fileprovider",
+                stagingFile
+            )
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            _uiState.update { it.copy(photoError = R.string.photo_io_failure) }
+            return null
+        }
+
+        val token = ++photoToken
+        val request = PendingCameraRequest(
+            session = currentSession,
+            uid = uid,
+            capsuleId = latestState.capsuleId,
+            requestId = requestId,
+            stagingFile = stagingFile,
+            contentUri = contentUri
+        )
+        pendingCameraRequest = request
+        _uiState.update { it.copy(photoBusy = true, photoError = null) }
+        return contentUri
+    }
+
+    /** Handles a camera launch exception or unstarted intent. */
+    fun cameraLaunchFailed(messageRes: Int = R.string.s04_camera_unavailable) {
+        val request = pendingCameraRequest
+        pendingCameraRequest = null
+        request?.stagingFile?.delete()
+        _uiState.update { it.copy(photoBusy = false, photoError = messageRes) }
+    }
+
+    /**
+     * Evaluates camera completion, verifying request ownership before retaining or clearing state.
+     * Deletes staging file after import or cancellation.
+     */
+    fun onCameraResult(isSuccess: Boolean, input: PhotoDraftStorage) {
+        val request = pendingCameraRequest ?: run {
+            _uiState.update { it.copy(photoBusy = false) }
+            return
+        }
+        val token = photoToken
+        val uid = request.uid
+        val capsuleId = request.capsuleId
+        val storageSession = StorageSession(observedSession, accountSessionManager::currentSession)
+
+        if (!isCurrentPhotoOp(token, uid, capsuleId) || request.session != observedSession) {
+            request.stagingFile.delete()
+            pendingCameraRequest = null
+            _uiState.update { it.copy(photoBusy = false) }
+            return
+        }
+
+        if (!isSuccess) {
+            request.stagingFile.delete()
+            pendingCameraRequest = null
+            _uiState.update { it.copy(photoBusy = false) }
+            return
+        }
+
+        val stagingFile = request.stagingFile
+        if (!stagingFile.exists() || stagingFile.length() <= 0L) {
+            stagingFile.delete()
+            pendingCameraRequest = null
+            photoFailed(token, R.string.photo_io_failure)
+            return
+        }
+
+        val uriString = request.contentUri.toString()
+        viewModelScope.launch {
+            try {
+                selectPhotoInternal(input, uriString, storageSession, uid, capsuleId, token)
+            } finally {
+                stagingFile.delete()
+                if (pendingCameraRequest == request) {
+                    pendingCameraRequest = null
                 }
             }
         }
@@ -219,132 +360,127 @@ class CapsuleDraftViewModel(
         val token = ++photoToken
         _uiState.update { it.copy(photoBusy = true, photoError = null) }
         viewModelScope.launch {
-            var retainedPhoto: RetainedOriginalPhoto? = null
-            try {
-                val photo = input.retain(storageSession, uid, capsuleId, uri)
-                retainedPhoto = photo
+            selectPhotoInternal(input, uri, storageSession, uid, capsuleId, token)
+        }
+    }
+
+    private suspend fun selectPhotoInternal(
+        input: PhotoDraftStorage,
+        uri: String,
+        storageSession: StorageSession,
+        uid: String,
+        capsuleId: String,
+        token: Long
+    ) {
+        var retainedPhoto: RetainedOriginalPhoto? = null
+        try {
+            val photo = input.retain(storageSession, uid, capsuleId, uri)
+            retainedPhoto = photo
+            if (!isCurrentPhotoOp(token, uid, capsuleId)) {
+                input.remove(photo)
+                retainedPhoto = null
+                return
+            }
+            var saveSuccess = false
+            var previousPhoto: RetainedOriginalPhoto? = null
+            photoSaveMutex.withLock {
                 if (!isCurrentPhotoOp(token, uid, capsuleId)) {
-                    input.remove(photo)
-                    retainedPhoto = null
-                    return@launch
+                    return@withLock
                 }
-                var saveSuccess = false
-                var previousPhoto: RetainedOriginalPhoto? = null
-                photoSaveMutex.withLock {
-                    if (!isCurrentPhotoOp(token, uid, capsuleId)) {
-                        return@withLock
-                    }
-                    val latestState = _uiState.value
-                    previousPhoto = latestState.originalPhoto
-                    val record = PhotoDraftRecord(capsuleId, latestState.title, latestState.text, photo, latestState.locationTarget, latestState.locationName)
+                val latestState = _uiState.value
+                previousPhoto = latestState.originalPhoto
+                val record = PhotoDraftRecord(capsuleId, latestState.title, latestState.text, photo, latestState.locationTarget, latestState.locationName)
+                try {
+                    input.save(storageSession, uid, record)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    return@withLock
+                }
+                if (isCurrentPhotoOp(token, uid, capsuleId)) {
+                    saveSuccess = true
+                } else {
                     try {
-                        input.save(storageSession, uid, record)
+                        val currentInJournal = input.restore(uid)
+                        if (currentInJournal?.capsuleId == capsuleId && currentInJournal.photo == photo) {
+                            input.save(storageSession, uid, PhotoDraftRecord(capsuleId, latestState.title, latestState.text, previousPhoto, latestState.locationTarget, latestState.locationName))
+                        }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
-                        return@withLock
-                    }
-                    if (isCurrentPhotoOp(token, uid, capsuleId)) {
-                        saveSuccess = true
-                    } else {
-                        // Operation became obsolete while saving to journal (e.g. account switch or discard during save).
-                        // Reconcile journal to previous state so journal does not reference the photo being removed.
-                        // Only roll back if journal still references this photo to avoid overwriting a newer draft.
-                        try {
-                            val currentInJournal = input.restore(uid)
-                            if (currentInJournal?.capsuleId == capsuleId && currentInJournal.photo == photo) {
-                                input.save(storageSession, uid, PhotoDraftRecord(capsuleId, latestState.title, latestState.text, previousPhoto, latestState.locationTarget, latestState.locationName))
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            // Rollback failed
-                        }
                     }
                 }
-                if (!saveSuccess || !isCurrentPhotoOp(token, uid, capsuleId)) {
-                    val removePhoto = try {
-                        val currentInJournal = input.restore(uid)
-                        currentInJournal?.photo != photo
-                    } catch (_: Exception) {
-                        // On journal read failure, fail closed and preserve bytes to prevent dangling reference.
-                        false
-                    }
-                    if (removePhoto) {
-                        try { input.remove(photo) } catch (_: Exception) {}
-                    }
-                    retainedPhoto = null
-                    photoFailed(token, R.string.photo_io_failure)
-                    return@launch
-                }
-                _uiState.update {
-                    it.copy(
-                        originalPhoto = photo,
-                        localPhotoUri = input.file(photo).toURI().toString(),
-                        photoName = "Photo",
-                        photoSizeBytes = photo.sizeBytes,
-                        photoBusy = false
-                    )
-                }
-                // Photo is now durably adopted in UI state and journal; clear candidate reference so error handlers won't delete it
-                retainedPhoto = null
-
-                if (previousPhoto != null && previousPhoto != photo) {
-                    try {
-                        input.remove(previousPhoto)
-                    } catch (_: Exception) {
-                        // Previous photo cleanup failure does not invalidate the newly adopted photo
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                retainedPhoto?.let { p ->
-                    try {
-                        val currentInJournal = input.restore(uid)
-                        if (currentInJournal?.photo != p) {
-                            try { input.remove(p) } catch (_: Exception) {}
-                        }
-                    } catch (_: Exception) {
-                        // On journal read error, preserve photo bytes to prevent dangling reference.
-                    }
-                }
-                throw cancelled
-            } catch (error: SecurityException) {
-                retainedPhoto?.let { p ->
-                    try {
-                        val currentInJournal = input.restore(uid)
-                        if (currentInJournal?.photo != p) {
-                            try { input.remove(p) } catch (_: Exception) {}
-                        }
-                    } catch (_: Exception) {
-                        // On journal read error, preserve photo bytes to prevent dangling reference.
-                    }
-                }
-                photoFailed(token, R.string.photo_access_denied)
-            } catch (error: InvalidOriginalPhotoException) {
-                retainedPhoto?.let { p ->
-                    try {
-                        val currentInJournal = input.restore(uid)
-                        if (currentInJournal?.photo != p) {
-                            try { input.remove(p) } catch (_: Exception) {}
-                        }
-                    } catch (_: Exception) {
-                        // On journal read error, preserve photo bytes to prevent dangling reference.
-                    }
-                }
-                photoFailed(token, R.string.photo_invalid)
-            } catch (error: IOException) {
-                retainedPhoto?.let { p ->
-                    try {
-                        val currentInJournal = input.restore(uid)
-                        if (currentInJournal?.photo != p) {
-                            try { input.remove(p) } catch (_: Exception) {}
-                        }
-                    } catch (_: Exception) {
-                        // On journal read error, preserve photo bytes to prevent dangling reference.
-                    }
-                }
-                photoFailed(token, R.string.photo_io_failure)
             }
+            if (!saveSuccess || !isCurrentPhotoOp(token, uid, capsuleId)) {
+                val removePhoto = try {
+                    val currentInJournal = input.restore(uid)
+                    currentInJournal?.photo != photo
+                } catch (_: Exception) {
+                    false
+                }
+                if (removePhoto) {
+                    try { input.remove(photo) } catch (_: Exception) {}
+                }
+                retainedPhoto = null
+                photoFailed(token, R.string.photo_io_failure)
+                return
+            }
+            _uiState.update {
+                it.copy(
+                    originalPhoto = photo,
+                    localPhotoUri = input.file(photo).toURI().toString(),
+                    photoName = "Photo",
+                    photoSizeBytes = photo.sizeBytes,
+                    photoBusy = false
+                )
+            }
+            retainedPhoto = null
+
+            if (previousPhoto != null && previousPhoto != photo) {
+                try {
+                    input.remove(previousPhoto)
+                } catch (_: Exception) {}
+            }
+        } catch (cancelled: CancellationException) {
+            retainedPhoto?.let { p ->
+                try {
+                    val currentInJournal = input.restore(uid)
+                    if (currentInJournal?.photo != p) {
+                        try { input.remove(p) } catch (_: Exception) {}
+                    }
+                } catch (_: Exception) {}
+            }
+            throw cancelled
+        } catch (error: SecurityException) {
+            retainedPhoto?.let { p ->
+                try {
+                    val currentInJournal = input.restore(uid)
+                    if (currentInJournal?.photo != p) {
+                        try { input.remove(p) } catch (_: Exception) {}
+                    }
+                } catch (_: Exception) {}
+            }
+            photoFailed(token, R.string.photo_access_denied)
+        } catch (error: InvalidOriginalPhotoException) {
+            retainedPhoto?.let { p ->
+                try {
+                    val currentInJournal = input.restore(uid)
+                    if (currentInJournal?.photo != p) {
+                        try { input.remove(p) } catch (_: Exception) {}
+                    }
+                } catch (_: Exception) {}
+            }
+            photoFailed(token, R.string.photo_invalid)
+        } catch (error: IOException) {
+            retainedPhoto?.let { p ->
+                try {
+                    val currentInJournal = input.restore(uid)
+                    if (currentInJournal?.photo != p) {
+                        try { input.remove(p) } catch (_: Exception) {}
+                    }
+                } catch (_: Exception) {}
+            }
+            photoFailed(token, R.string.photo_io_failure)
         }
     }
 
@@ -1071,6 +1207,8 @@ class CapsuleDraftViewModel(
         if (!_uiState.value.editable) return
         val previous = _uiState.value.originalPhoto
         photoToken++
+        pendingCameraRequest?.stagingFile?.delete()
+        pendingCameraRequest = null
         val activeUid = accountSessionManager.currentSession().uid
         _uiState.value = CapsuleDraftUiState(activeSessionUid = activeUid)
         if (!activeUid.isNullOrBlank()) {

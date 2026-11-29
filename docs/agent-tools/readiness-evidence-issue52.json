@@ -1,0 +1,57 @@
+{
+  "issue": 52,
+  "checked_at": "2026-11-29T14:30:00+09:00",
+  "selected_base": "9fa1151b3f43ee0f0d9029785102c69faf9728a9",
+  "owner": "User J",
+  "owner_confirmation": "First implementation request identifies User J as owner of Issue #52",
+  "branch": "feature/52-system-camera-photo",
+  "period": "29 November 2026 KST",
+  "scope": "approved stretch",
+  "reviewer": "User G",
+  "components": [
+    "S04ContentDraftFragment, CapsuleDraftViewModel, AndroidPhotoInput, AccountCleanupOrchestrator, S07CapsuleDetailFragment, FileProvider XML"
+  ],
+  "deliverable": "System camera photo capture and attachment to capsule draft",
+  "contract_approval": "Issue #52, Atlas r55, FR-04, ARC-06, ARC-07, DD-04, DD-18, DD-25, DD-27, AC-02, AC-10, AC-13, AC-14, T-05, T-31, T-44",
+  "blocking_failures": [],
+  "inventory": {
+    "issues": "Reviewed Issue #52 and direct prerequisite #22",
+    "branches": "Branch feature/52-system-camera-photo created from main at 9fa1151b3f43ee0f0d9029785102c69faf9728a9",
+    "prs": "PR #51 merged at 9fa1151b3f43ee0f0d9029785102c69faf9728a9",
+    "handoffs": "Reviewed predecessor PR #51 merge and implementation evidence",
+    "compatible": true,
+    "compatibility_evidence": "Camera extension is additive and does not modify existing account, location, or publication workflows",
+    "active_claims": [
+      {
+        "issue": 52,
+        "owner": "User J",
+        "branch": "feature/52-system-camera-photo",
+        "overlaps": false,
+        "agreement": "Explicit ownership confirmation for Issue #52 implementation"
+      }
+    ]
+  },
+  "dependencies": [
+    {
+      "issue": 22,
+      "pr": "https://github.com/theguardianofthebed/Time-Capsule/pull/51",
+      "merged": true,
+      "merge_commit": "9fa1151b3f43ee0f0d9029785102c69faf9728a9",
+      "implementation_inspection": "Merged PR #51 native navigation, accessibility and recovery controls",
+      "paths": [
+        "app/src/main/java/com/example/timecapsule/MainActivity.kt"
+      ],
+      "checks": [
+        {
+          "result": "PASS",
+          "procedure": "PR #51 verification",
+          "expected_actual": "468 JVM tests passed",
+          "commit": "35b12839191d8e90723a7a205ff4c6d8d338f09d",
+          "environment": "Android Studio Agent Mode JVM unit tests",
+          "evidence": "https://github.com/theguardianofthebed/Time-Capsule/pull/51"
+        }
+      ],
+      "blocking_failures": []
+    }
+  ]
+}

@@ -23,6 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.timecapsule.MainActivity
 import com.example.timecapsule.R
+import com.example.timecapsule.data.media.ExifOrientationHelper
 import com.example.timecapsule.databinding.FragmentS07CapsuleDetailBinding
 import com.example.timecapsule.domain.model.LockMode
 import com.example.timecapsule.ui.ViewModelFactory
@@ -319,7 +320,10 @@ class S07CapsuleDetailFragment : Fragment() {
             val options = BitmapFactory.Options().apply {
                 this.inSampleSize = inSampleSize
             }
-            BitmapFactory.decodeByteArray(photoBytes, 0, photoBytes.size, options)
+            val sampled = BitmapFactory.decodeByteArray(photoBytes, 0, photoBytes.size, options)
+                ?: return@withContext null
+            val orientation = ExifOrientationHelper.getOrientation(photoBytes)
+            ExifOrientationHelper.applyOrientation(sampled, orientation)
         } catch (_: Exception) {
             null
         }

@@ -127,6 +127,8 @@ class TimeCapsuleApplication : Application() {
             root = File(noBackupDir, "photo-drafts")
         )
 
+        val cameraStagingDir = File(context.cacheDir, "camera_staging")
+
         val accountCleanupOrchestrator = AccountCleanupOrchestrator(
             retentionAdapter = retentionAdapter,
             journal = operationJournal,
@@ -134,7 +136,8 @@ class TimeCapsuleApplication : Application() {
             photoDraftJournal = photoDraftJournal,
             unlockNotificationCoordinator = unlockNotificationCoordinator,
             noBackupDir = noBackupDir,
-            frozenPhotosDir = File(noBackupDir, "frozen-photos")
+            frozenPhotosDir = File(noBackupDir, "frozen-photos"),
+            cameraStagingDir = cameraStagingDir
         )
 
         val accountSessionManager = accountCleanupOrchestrator.sessionManager(authAdapter, firestoreAdapter, sessionTracker)
