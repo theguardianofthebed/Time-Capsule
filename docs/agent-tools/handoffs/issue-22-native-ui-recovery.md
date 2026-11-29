@@ -62,3 +62,52 @@ No remaining functional blocker was identified by the source review and automate
 [User J’s dated correction to the ongoing log](../../agent-logs/user-j/issue-22-correction.md)
 
 [Draft PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51) contains the published implementation at `3bfa2b888f365b77990cd5a2293546f48b75227e`. The published app tree `c51d3715d087dce1ebb5c69d29621dce92139c2c` and test tree `18099503d04c55fcc58e1bb09d9873294b637f6e` match the verified local candidate. The publication follow-up links this PR from the coursework records.
+
+## Ninth review · 29 November 2026
+
+User J owns this verification pass and User G is the independent reviewer. The reviewed commit was `6eadc9ec263cd165abba8b03dc98a8320bca4aba` on [Draft PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51). Its diff contained the S-07 retry correction and two logs. The eighth-review log attributed Firestore and Auth coverage to that commit in error. Running its unmodified suite independently produced 463 passes across 46 suites, including `timeLock_ambiguousAuthDenial_mapsToRetryableVerificationFailure`. The historical count alone did not establish SDK coverage.
+
+### What the tests exercise
+
+The only production edit removes the optional `recipientFetcher` argument and its early return from `DefaultFirestoreAdapter.getRecipientProfile`. The SDK lookup still uses `firestoreSupplier`, a real collection and document reference, and `get(Source.SERVER)`. The test shadow substitutes the SDK task and supplies existence, string fields, pending writes, cache status or an SDK exception. Each call checks that the adapter read exactly `recipientDirectory/recipient-id` from the server. The original no-service check runs on the plain JVM. Launching the application in Robolectric initializes a Firebase instance and therefore represents a different starting condition.
+
+The Auth test uses valid credentials, records one SDK create call, and returns an SDK user. It then fails that user's actual `updateProfile` task. It checks the created UID, the credentials received by the SDK and the update's target UID and display name. The fixture uses the concrete user and identity types from the pinned Auth SDK 24.0.1 because the public FirebaseUser class is abstract. No external account or Firestore database is used.
+
+### Mutation evidence
+
+Each red result below comes from a temporary local change to the production branch named in the row. The same assertions were run after restoring the implementation. Mutations are excluded from the published diff.
+
+| Test | Production function | Red observed with the temporary mutation | Green with the published behavior |
+|---|---|---|---|
+| `validServerDocument` | `getRecipientProfile` | Replacing the stored display name changed the returned profile. | The server read returns the requested UID and the stored name “Reader.” |
+| `confirmedMissingDocument` | `getRecipientProfile` | Returning Unavailable for confirmed absence failed the nonexistent-recipient assertion. | A confirmed missing document returns Invalid. |
+| `unconfirmedAbsence` | `getRecipientProfile` | Removing the metadata check reported both cached and pending absences as nonexistent. | Each returns Unavailable. |
+| `pendingAndCachedExistingDocuments` | `getRecipientProfile` | Both unconfirmed existing documents returned Success without the metadata check. | Both return Unavailable. |
+| `missingOrMismatchedStoredUid` | `getRecipientProfile` | Removing the UID check returned Success for both a missing UID and a different UID. | Both documents are Invalid. |
+| `blankDisplayName` | `getRecipientProfile` | Classifying a whitespace-only name as Unavailable failed the malformed-profile assertion. | The document is Invalid. |
+| `networkFailureAndPermissionDenial` | `getRecipientProfile` → `mapFirestoreException` | Swapping the network and permission classifications reversed both expected outcomes. | An SDK network exception is Unavailable. A Firestore PERMISSION_DENIED exception is Denied. |
+| `signUp_authCreationSucceedsAndProfileUpdateFails_returnsSuccessUid` | `DefaultAuthAdapter.signUp` | Propagating the profile-update exception returned Unavailable after successful creation. | One creation and one attempted update, both for the expected user. The result is Success with UID `created-uid-123`. |
+| `navigationTransactionSessionChangeDuringRunOnCommitKeepsContainerInvisible` | `MainActivity.replaceFragment` → `runOnCommit` | With the commit-time guard disabled, the obsolete S-08 was VISIBLE. | The test starts on S-03, queues S-08, advances the same UID's generation, executes pending transactions, and confirms the old S-08 was attached but INVISIBLE. After revalidation S-03 is visible under the new generation. |
+| `settingsSignOutReturnsToSignIn` | S-08 button → `signOut` → `MainActivity.resolveAccountScreen` | Suppressing the S-08 to S-01 route left the sign-in destination absent after logout. | The SDK and tracker are signed out and the attached S-01 sign-in button is shown. |
+| `cleanupFailureDoesNotReportSignOutSuccess` | S-08 button → `AccountSessionManager.retire` → S-08 observer | Reporting Success after a failed marker write lost the retryable settings state. | One marker write fails. The UID and settings screen remain active, the error is visible and retry is enabled. |
+| `signOutReportsCleanupFailureAfterInvalidation` | `S08AccountSettingsViewModel.signOut` → `AccountSessionManager.retire` | Reporting Success after the private-store cleanup failed reached the ViewModel as Success. | Both SDK and tracker are signed out. The cleanup obligation remains and the ViewModel reports Unavailable. |
+| `delayedSignOutSuccessCannotNavigateNewAuthenticationToSignIn` | `signOutState` delivery to the S-08 observer | Removing the observer's origin check invoked sign-in navigation once after a new authentication. | The test delivers the real Success to the still-attached old screen after another successful sign-in. Its navigation callback is never invoked and S-03 belongs to the new UID. |
+| `recoveringDifferentOperationClearsStaleLocationLabelThroughViewModelFlow` | Untargeted `recoverPublicationState()` → `applyRecovered` → `reviewCondition` | Retaining the old state's location name displayed “Eiffel Tower” for the recovered Seoul target. | The old label remains present while recovery is pending. The recovered state and review use the Seoul coordinates and the old label is gone. |
+
+### Verification
+
+Tested implementation: [`fbe3d612699e563383ee69551e9718b25058c66c`](https://github.com/theguardianofthebed/Time-Capsule/commit/fbe3d612699e563383ee69551e9718b25058c66c), app tree `2cac8bb9368119f2a54200d24ba0ec369d63bb7b`. The published tree was compared with the staged source used for the run. The subsequent documentation commit contains the handoff and log corrections.
+
+| Check | Observed result |
+|---|---|
+| Reviewed HEAD, `:app:testDebugUnitTest` | 463 passed in 46 suites, zero skipped. The first Gradle daemon exited before writing the XML. A fresh run at the unmodified SHA completed. |
+| Focused JVM tests with temporary guard and label mutations | 7 of 21 failed, covering both adapters, the transaction callback, delayed logout and location recovery. |
+| Focused JVM tests with temporary result and routing mutations | A different 7 of the same 21 failed, covering four Firestore read outcomes, the sign-in destination and both cleanup failure stages. |
+| Same focused JVM tests after restoring production | All 21 passed, zero skipped. |
+| Final `:app:testDebugUnitTest` | 468 passed in 47 suites, zero failed, errored or skipped. The existing ambiguous unlock-denial and successful retry test also passed. |
+| Debug app, instrumentation APK and lint | Both APKs assembled successfully. Lint completed with 0 errors and 171 warnings. |
+| Python resource and readiness tests | 20 passed. Manifest and Issue #22 evidence validators passed with zero blockers. |
+| Staged diff against `6eadc9e` | Passed `git diff --cached --check`. Verified the bypass removal, all requested tests, and the absence of temporary mutations. |
+| Device, manual and Firebase rules emulator checks | Device and manual testing were outside this review. No Firebase rules changed and the rules suite was not rerun in this pass. |
+
+Environment: Linux x86_64, Temurin 25.0.3, Gradle 9.6.0, AGP 9.3.0, Android SDK 37.0. Robolectric SDK-boundary checks ran on API 35. User G's independent review is pending.

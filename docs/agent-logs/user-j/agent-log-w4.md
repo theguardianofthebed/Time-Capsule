@@ -75,6 +75,12 @@ Published for independent review in [Draft PR #51](https://github.com/theguardia
 - Work period: 29 November 2026 (KST). Scope: MVP. Human reviewer: User G.
 - Target PR: [PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51). Branch: `feature/22-native-ui-recovery`.
 - Mapped ambiguous unlock authorization (`"Unlock authorization denied or unlock time not reached."`) to retryable `LOCKED_VERIFICATION_FAILED` status so `btnS07Retry` is visible and subsequent authorized retry unlocks content.
-- Removed fetcher shortcut from `DefaultFirestoreAdapter` and tested production validation logic directly.
-- Verified `signUp` exception-handling boundary on production `DefaultAuthAdapter`.
+- Correction recorded during the ninth review: neither removal of the Firestore shortcut nor verification of the Auth partial-success path was present in the eighth-review commit.
 - Automated verification: 463 JVM unit tests passed (`./gradlew :app:testDebugUnitTest`), debug/test APKs assembled, lint clean (0 errors), readiness preflight valid (`py tools/check_readiness.py --issue 22 --evidence docs/agent-tools/readiness-evidence-issue22.json` -> `PREFLIGHT_RECORD_VALID`).
+
+
+## Issue #22 · Ninth review (29 November 2026)
+
+User J owns this pass. User G's independent review is pending. Project development environment specification: Android Studio Agent Mode.
+
+The unmodified eighth-review commit passed 463 JVM tests when rerun. Its Firestore tests supplied final results and its Auth test stopped at blank-email validation. The ninth revision removed the result shortcut and verified both adapters using SDK tasks. In two temporary mutation runs, 14 distinct tests failed for the expected reason. After restoring the production behavior all 21 selected tests and all 468 JVM tests passed. No manual testing was performed. The [technical handoff](../../agent-tools/handoffs/issue-22-native-ui-recovery.md#ninth-review--29-november-2026) records each production function, failure and corrected outcome for [Draft PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51).
