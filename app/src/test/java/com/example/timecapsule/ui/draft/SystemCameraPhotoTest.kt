@@ -51,9 +51,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * Targeted unit tests for Issue #52 system camera photo capture and attachment.
- * Exercises launch preparation, session/ownership correlation, cancellation,
- * invalid file rejection, EXIF orientation helper, and account cleanup integration.
+ * Exercises the production camera preparation barrier, attachment importer, journal, display decoders
+ * and staging cleanup. Gates suspend individual storage boundaries to reproduce ownership races.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -62,7 +61,6 @@ import org.robolectric.annotation.Config
 class SystemCameraPhotoTest {
 
     @get:Rule
-    @JvmField
     val tempFolder = TemporaryFolder()
 
     private val testDispatcher = StandardTestDispatcher()
@@ -79,7 +77,9 @@ class SystemCameraPhotoTest {
     private val storage = FakePhotoDraftStorage()
 
     @After fun releaseMain() {
-        viewModel.getPendingCameraRequest()?.let { viewModel.cancelCamera(it.requestId) }
+        if (::viewModel.isInitialized) {
+            viewModel.getPendingCameraRequest()?.let { viewModel.cancelCamera(it.requestId) }
+        }
         Dispatchers.resetMain()
     }
 
@@ -89,8 +89,6 @@ class SystemCameraPhotoTest {
         cacheDir = tempFolder.newFolder("cache")
         noBackupDir = tempFolder.newFolder("no_backup")
         cameraStagingDir = File(cacheDir, "camera_staging")
-
-
 
         val authority = "${context.packageName}.camera.fileprovider"
         val provider = requireNotNull(context.packageManager.resolveContentProvider(authority,
