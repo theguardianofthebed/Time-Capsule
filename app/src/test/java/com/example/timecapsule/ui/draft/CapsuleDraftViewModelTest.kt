@@ -586,13 +586,18 @@ class CapsuleDraftViewModelTest {
 
         // 3. Supply recovered operation and invoke real recovery path
         repository.recovered = OperationResult.Success(listOf(recoveredRecord))
-        model.recoverPublicationState("older-capsule-101")
+        model.recoverPublicationState()
+        // Untargeted foreground reconciliation leaves the compose state intact until the read completes.
+        assertTrue(model.uiState.value.recoveryBusy)
+        assertEquals("Eiffel Tower", model.uiState.value.locationName)
         testDispatcher.scheduler.advanceUntilIdle()
 
         // 4. Examine resulting ViewModel state and review text from reviewCondition
         val state = model.uiState.value
         assertEquals("older-capsule-101", state.capsuleId)
         val reviewText = reviewCondition(state)
+        assertEquals(olderDraft.lock.location, state.locationTarget)
+        assertEquals("37.5665, 126.9780", state.locationName)
         assertTrue(reviewText.contains("37.5665"))
         assertFalse(reviewText.contains("Eiffel Tower"))
     }

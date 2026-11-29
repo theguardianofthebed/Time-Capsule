@@ -40,6 +40,11 @@ import com.example.timecapsule.domain.model.UnlockConfirmationKind
 import com.example.timecapsule.domain.model.UnlockVerificationOutcome
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.domain.session.SessionSnapshot
+import androidx.lifecycle.ViewModelProvider
+import com.example.timecapsule.ui.s01.S01SignInFragment
+import com.example.timecapsule.ui.s03.S03CapsuleListFragment
+import com.example.timecapsule.ui.s08.S08AccountSettingsFragment
+import com.example.timecapsule.ui.s08.S08AccountSettingsViewModel
 import com.example.timecapsule.ui.s03.S03CapsuleListViewModel
 import com.example.timecapsule.ui.s07.DetailStatus
 import com.example.timecapsule.ui.s07.S07CapsuleDetailViewModel
@@ -58,6 +63,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.Properties
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -720,11 +726,13 @@ class Issue21FunctionalCorrectionsTest {
     }
 
     /** Start the real activity and inject only its external data boundaries. */
-    private fun openScreen(backend: CapsuleRepository): MainActivity {
+    private fun openScreen(
+        backend: CapsuleRepository,
+        manager: AccountSessionManager = AccountSessionManager(fakeAuthAdapter, fakeFirestoreAdapter,
+            sessionTracker, storageDispatcher = testDispatcher)
+    ): MainActivity {
         val app = RuntimeEnvironment.getApplication() as TimeCapsuleApplication
         val storage = object : StorageAdapter { override fun isAvailable() = false }
-        val manager = AccountSessionManager(fakeAuthAdapter, fakeFirestoreAdapter, sessionTracker,
-            storageDispatcher = testDispatcher)
         app.setContainerForTesting(AppDependencyContainer(sessionTracker, fakeAuthAdapter, fakeFirestoreAdapter,
             storage, DefaultLocationAdapter(app), retentionAdapter, backend, manager,
             recoveryCoordinator = ForegroundRecoveryCoordinator(backend, sessionTracker, ioDispatcher = testDispatcher)))
@@ -1487,20 +1495,97 @@ class Issue21FunctionalCorrectionsTest {
     /** A session change during navigation transaction execution keeps the container invisible and rechecks account state. */
     @Test fun navigationTransactionSessionChangeDuringRunOnCommitKeepsContainerInvisible() {
         val activity = openScreen(repository)
-        val initialSession = sessionTracker.currentSession()
+        val fragments = activity.supportFragmentManager
+        val first = fragments.findFragmentById(R.id.fragmentContainer)
+        assertTrue(first is S03CapsuleListFragment)
+        val origin = sessionTracker.currentSession()
 
-        // 1. Initiate fragment replacement for current session
-        activity.navigateToCapsuleList()
+        activity.navigateToAccountSettings()
+        assertTrue(first === fragments.findFragmentById(R.id.fragmentContainer))
+        sessionTracker.startSession(userA)
+        // Execute only Android's transaction, before the coroutine session collector can intervene.
+        assertTrue(fragments.executePendingTransactions())
+        val committed = fragments.findFragmentById(R.id.fragmentContainer)
+        assertTrue(committed is S08AccountSettingsFragment && committed.isAdded)
+        assertEquals(origin.sessionGeneration, committed!!.requireArguments().getLong("screenGeneration"))
+        assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.fragmentContainer).visibility)
 
-        // 2. Mid-flight session change before transaction completion
-        sessionTracker.startSession("session-user-new")
-
-        // 3. Complete transaction execution
         settleScreen()
+        val current = fragments.findFragmentById(R.id.fragmentContainer)
+        assertTrue(current is S03CapsuleListFragment)
+        assertEquals(sessionTracker.currentSession().sessionGeneration, current!!.requireArguments().getLong("screenGeneration"))
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.fragmentContainer).visibility)
+    }
 
-        // 4. Verify that fragment container was not shown for obsolete session
-        val container = activity.findViewById<View>(R.id.fragmentContainer)
-        assertFalse(container.visibility == View.VISIBLE && activity.verifiedProfile == initialSession)
+    /** Open settings through the activity so the normal sign-out observer and navigation are attached. */
+    private fun settings(activity: MainActivity): S08AccountSettingsFragment {
+        activity.navigateToAccountSettings()
+        settleScreen()
+        return activity.supportFragmentManager.findFragmentById(R.id.fragmentContainer) as S08AccountSettingsFragment
+    }
+
+    /** A real sign-out clears the SDK identity and returns from settings to the sign-in form. */
+    @Test fun settingsSignOutReturnsToSignIn() {
+        val activity = openScreen(repository)
+        settings(activity)
+        activity.findViewById<Button>(R.id.btnSignOut).performClick()
+        settleScreen()
+        assertNull(fakeAuthAdapter.activeUid())
+        assertNull(sessionTracker.currentSession().uid)
+        assertTrue(activity.supportFragmentManager.findFragmentById(R.id.fragmentContainer) is S01SignInFragment)
+        assertTrue(activity.findViewById<Button>(R.id.btnSignIn).isShown)
+    }
+
+    /** A durable marker failure keeps the account active and provides retryable feedback on S-08. */
+    @Test fun cleanupFailureDoesNotReportSignOutSuccess() {
+        var writes = 0
+        val manager = AccountSessionManager(fakeAuthAdapter, fakeFirestoreAdapter, sessionTracker,
+            markCleanupPending = { writes++; throw IOException("Storage unavailable") }, storageDispatcher = testDispatcher)
+        val activity = openScreen(repository, manager)
+        val screen = settings(activity)
+        activity.findViewById<Button>(R.id.btnSignOut).performClick()
+        settleScreen()
+        assertEquals(1, writes)
+        assertEquals(userA, fakeAuthAdapter.activeUid())
+        assertTrue(screen === activity.supportFragmentManager.findFragmentById(R.id.fragmentContainer))
+        assertEquals("Account cleanup could not finish. Retry the transition.",
+            activity.findViewById<TextView>(R.id.tvStatusMessage).text.toString())
+        assertTrue(activity.findViewById<Button>(R.id.btnSignOut).isEnabled)
+    }
+
+    /** Deliver a completed sign-out to the still-attached old observer after another sign-in. */
+    @Test fun delayedSignOutSuccessCannotNavigateNewAuthenticationToSignIn() {
+        val activity = openScreen(repository)
+        val screen = settings(activity)
+        val oldOrigin = sessionTracker.currentSession()
+        val model = ViewModelProvider(screen)[S08AccountSettingsViewModel::class.java]
+        var navigations = 0
+        val route = screen.onSignOutSuccessListener
+        screen.onSignOutSuccessListener = { navigations++; route?.invoke() }
+        var deliveredTo: SessionSnapshot? = null
+        model.signOutState.observe(screen.viewLifecycleOwner) {
+            if (it is OperationResult.Success) deliveredTo = sessionTracker.currentSession()
+        }
+        activity.findViewById<Button>(R.id.btnSignOut).performClick()
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertNull(fakeAuthAdapter.activeUid())
+        assertNull(deliveredTo)
+
+        // Main looper is paused. The SDK has completed sign-out but LiveData has not dispatched it.
+        var signedIn: OperationResult<String>? = null
+        val scope = kotlinx.coroutines.CoroutineScope(testDispatcher)
+        scope.launch { signedIn = activity.container.accountSessionManager.signIn("reader@example.com", "pass123") }
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(OperationResult.Success("reader"), signedIn)
+        val newOrigin = sessionTracker.currentSession()
+        assertTrue(newOrigin != oldOrigin)
+        activity.resolveAccountScreen()
+        settleScreen()
+        assertEquals(newOrigin, deliveredTo)
+        assertEquals(0, navigations)
+        val current = activity.supportFragmentManager.findFragmentById(R.id.fragmentContainer)
+        assertTrue(current is S03CapsuleListFragment)
+        assertEquals("reader", current!!.requireArguments().getString("screenUid"))
     }
 
     @Test

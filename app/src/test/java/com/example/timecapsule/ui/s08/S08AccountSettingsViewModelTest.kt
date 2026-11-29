@@ -261,5 +261,30 @@ class S08AccountSettingsViewModelTest {
         assertEquals(1, authAdapter.signOutCount)
     }
 
+    /** An erased SDK login does not make a failed private-store cleanup successful. */
+    @Test fun signOutReportsCleanupFailureAfterInvalidation() {
+        val origin = sessionTracker.currentSession()
+        var pendingUid: String? = null
+        val cleanupCalls = mutableListOf<String>()
+        val manager = AccountSessionManager(authAdapter, firestoreAdapter, sessionTracker,
+            markCleanupPending = { pendingUid = it },
+            isCleanupPending = { pendingUid != null },
+            getPendingCleanupUid = { pendingUid.orEmpty() },
+            onAccountCleared = { uid ->
+                cleanupCalls.add(uid)
+                OperationResult.Unavailable("Storage failure")
+            },
+            storageDispatcher = testDispatcher)
+        val model = S08AccountSettingsViewModel(manager)
+        model.signOut(origin)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(origin.uid), cleanupCalls)
+        assertEquals(origin.uid, pendingUid)
+        assertNull(authAdapter.activeUid())
+        assertNull(sessionTracker.currentSession().uid)
+        assertEquals(OperationResult.Unavailable("Account cleanup could not finish. Retry the transition."),
+            model.signOutState.value)
+    }
+
     private fun runBlockingTest(block: suspend () -> Unit) = runBlocking { block() }
 }
