@@ -214,6 +214,21 @@ class S06ConfirmSendFragment : Fragment() {
                         binding.tvReviewPhotoInfo.visibility = View.GONE
                     }
 
+                    // Spotify track
+                    val spotifyTrack = state.spotifyTrack
+                    if (spotifyTrack != null) {
+                        binding.tvReviewSpotifyTrack.text = "♫ ${spotifyTrack.name}"
+                        binding.tvReviewSpotifyTrack.visibility = View.VISIBLE
+
+                        binding.tvReviewSpotifyArtists.text = spotifyTrack.artistNames
+                        binding.tvReviewSpotifyArtists.visibility = View.VISIBLE
+                    } else {
+                        binding.tvReviewSpotifyTrack.text = ""
+                        binding.tvReviewSpotifyTrack.visibility = View.GONE
+                        binding.tvReviewSpotifyArtists.text = ""
+                        binding.tvReviewSpotifyArtists.visibility = View.GONE
+                    }
+
                     binding.tvReviewUnlockAt.text = reviewCondition(state)
                     binding.tvReviewLocation.visibility = View.GONE
 

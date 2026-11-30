@@ -164,6 +164,10 @@ class S07CapsuleDetailFragment : Fragment() {
             imageRenderJob?.cancel()
             binding.ivS07Photo.setImageDrawable(null)
             binding.ivS07Photo.visibility = View.GONE
+            binding.llS07SpotifyCard.visibility = View.GONE
+            binding.tvS07SpotifyTrackName.text = ""
+            binding.tvS07SpotifyArtist.text = ""
+            binding.btnS07OpenSpotify.setOnClickListener(null)
             binding.tvS07Headline.text = ""
             binding.tvS07Meta.text = ""
             binding.tvS07LockCondition.text = ""
@@ -281,8 +285,33 @@ class S07CapsuleDetailFragment : Fragment() {
 
             val senderName = state.summary?.senderDisplayName?.takeIf { it.isNotBlank() } ?: state.summary?.senderUid ?: ""
             binding.tvS07SignOff.text = "With care,\n$senderName"
+
+            // Display the Spotify track, if the capsule contains one.
+            val spotifyTrack = state.content.spotifyTrack
+
+            if (spotifyTrack != null) {
+                binding.llS07SpotifyCard.visibility = View.VISIBLE
+                binding.tvS07SpotifyTrackName.text = spotifyTrack.name
+                binding.tvS07SpotifyArtist.text = spotifyTrack.artistNames
+
+                binding.btnS07OpenSpotify.setOnClickListener {
+                    val spotifyUrl = Uri.parse(
+                        "https://open.spotify.com/track/${Uri.encode(spotifyTrack.id)}"
+                    )
+                    startActivity(Intent(Intent.ACTION_VIEW, spotifyUrl))
+                }
+            } else {
+                binding.llS07SpotifyCard.visibility = View.GONE
+                binding.tvS07SpotifyTrackName.text = ""
+                binding.tvS07SpotifyArtist.text = ""
+                binding.btnS07OpenSpotify.setOnClickListener(null)
+            }
         } else {
             binding.llS07ContentCard.visibility = View.GONE
+            binding.llS07SpotifyCard.visibility = View.GONE
+            binding.tvS07SpotifyTrackName.text = ""
+            binding.tvS07SpotifyArtist.text = ""
+            binding.btnS07OpenSpotify.setOnClickListener(null)
             binding.tvS07BodyText.text = ""
             binding.tvS07SignOff.text = ""
             imageRenderJob?.cancel()

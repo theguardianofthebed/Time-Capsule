@@ -49,7 +49,8 @@ data class ProtectedCapsuleContent(
     val photoObjectPath: String?,
     val photoBytes: ByteArray? = null,
     val photoFormat: OriginalPhotoFormat? = null,
-    val availableOffline: Boolean = false
+    val availableOffline: Boolean = false,
+    val spotifyTrack: SpotifyTrack? = null
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -63,6 +64,7 @@ data class ProtectedCapsuleContent(
             if (!photoBytes.contentEquals(other.photoBytes)) return false
         } else if (other.photoBytes != null) return false
         if (availableOffline != other.availableOffline || photoFormat != other.photoFormat) return false
+        if (spotifyTrack != other.spotifyTrack) return false
         return true
     }
 
@@ -72,6 +74,7 @@ data class ProtectedCapsuleContent(
         result = 31 * result + (photoObjectPath?.hashCode() ?: 0)
         result = 31 * result + (photoBytes?.contentHashCode() ?: 0)
         result = 31 * result + (photoFormat?.hashCode() ?: 0)
+        result = 31 * result + (spotifyTrack?.hashCode() ?: 0)
         return 31 * result + availableOffline.hashCode()
     }
 }

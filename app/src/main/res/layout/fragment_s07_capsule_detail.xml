@@ -144,6 +144,53 @@
                     android:scaleType="centerCrop"
                     android:visibility="gone" />
 
+                <!-- Spotify Track Card -->
+                <LinearLayout
+                    android:id="@+id/llS07SpotifyCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:background="@drawable/bg_card_surface"
+                    android:orientation="vertical"
+                    android:padding="12dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="A SONG TO REMEMBER"
+                        android:textColor="@color/capsule_primary"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvS07SpotifyTrackName"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:textColor="@color/capsule_text_dark"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvS07SpotifyArtist"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:textColor="@color/capsule_text_body"
+                        android:textSize="13sp" />
+
+                    <Button
+                        android:id="@+id/btnS07OpenSpotify"
+                        style="?attr/borderlessButtonStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Open in Spotify"
+                        android:textColor="@color/capsule_primary" />
+
+                </LinearLayout>
+
                 <TextView
                     android:id="@+id/tvS07SignOff"
                     android:layout_width="match_parent"
