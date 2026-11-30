@@ -138,6 +138,7 @@ class MainActivity : AppCompatActivity() {
     /** Rechecks saved outcomes on foreground return without automatically publishing again. */
     override fun onResume() {
         super.onResume()
+        (application as? TimeCapsuleApplication)?.pushReminders?.refresh()
         if (::container.isInitialized) {
             lifecycleScope.launch {
                 val activeUid = container.accountSessionManager.restoreSessionIfAuthenticated()

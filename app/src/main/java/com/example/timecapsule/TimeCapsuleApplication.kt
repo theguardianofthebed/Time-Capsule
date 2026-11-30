@@ -41,6 +41,8 @@ class TimeCapsuleApplication : Application() {
     @Volatile
     var container: AppDependencyContainer? = null
         private set
+    var pushReminders: com.example.timecapsule.data.push.PushReminderRuntime? = null
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -69,7 +71,7 @@ class TimeCapsuleApplication : Application() {
         }
 
         val isDebug = BuildConfig.DEBUG
-        if (isDebug) {
+        if (isDebug && !BuildConfig.CLOUD_PUSH_ENABLED) {
             val emulatorInitialized = FirebaseConfig.setupDebugEmulatorConnection(targetContext, true)
             if (!emulatorInitialized) {
                 container = null
@@ -83,7 +85,13 @@ class TimeCapsuleApplication : Application() {
         }
 
         return try {
-            container = createContainer(targetContext)
+            val created = createContainer(targetContext)
+            container = created
+            if (BuildConfig.CLOUD_PUSH_ENABLED) {
+                pushReminders = com.example.timecapsule.data.push.PushReminderRuntime(
+                    targetContext, created.sessionTracker
+                )
+            }
             true
         } catch (_: Exception) {
             container = null
@@ -128,6 +136,7 @@ class TimeCapsuleApplication : Application() {
         )
 
         val accountCleanupOrchestrator = AccountCleanupOrchestrator(
+            clearPushReminders = { uid -> pushReminders?.clearAccount(uid) },
             retentionAdapter = retentionAdapter,
             journal = operationJournal,
             originalPhotoStore = originalPhotoStore,

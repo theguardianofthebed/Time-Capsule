@@ -241,6 +241,19 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /pushRegistrations/{uid}/devices/{installationId} {
+      allow delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['accountUid', 'bindingId', 'token', 'enabled', 'updatedAt'])
+        && request.resource.data.accountUid == uid
+        && request.resource.data.bindingId is string
+        && request.resource.data.bindingId.matches('[A-Za-z0-9_-]{1,256}')
+        && request.resource.data.token is string
+        && request.resource.data.token.size() > 0 && request.resource.data.token.size() <= 4096
+        && request.resource.data.enabled == true
+        && request.resource.data.updatedAt == request.time;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

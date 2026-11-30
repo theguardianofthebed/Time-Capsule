@@ -49,7 +49,8 @@ class AccountCleanupOrchestrator(
     private val photoDraftJournal: PhotoDraftJournal? = null,
     private val unlockNotificationCoordinator: UnlockNotificationCoordinator? = null,
     private val noBackupDir: File,
-    private val frozenPhotosDir: File? = null
+    private val frozenPhotosDir: File? = null,
+    private val clearPushReminders: (String) -> Unit = {}
 ) {
 
     /** Connects auth transitions to the same durable store for marking, recovery and purging. */
@@ -189,6 +190,7 @@ class AccountCleanupOrchestrator(
 
         // Invalidate notifications and cancel alerts
         try {
+            clearPushReminders(cleanUid)
             unlockNotificationCoordinator?.invalidateAccount(cleanUid)
         } catch (e: Exception) {
             if (e is CancellationException) throw e

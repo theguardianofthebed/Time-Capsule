@@ -189,4 +189,6 @@
     <string name="photo_access_denied">Photo access was denied. Choose the photo again.</string>
     <string name="photo_invalid">Choose a readable JPEG or PNG between 1 byte and 5 MiB.</string>
     <string name="photo_io_failure">Cannot read or save the photo. Check available storage and try again.</string>
+    <string name="push_reminder_channel">Capsule time reminders</string>
+    <string name="push_reminder_message">It is time to check your capsule.</string>
 </resources>

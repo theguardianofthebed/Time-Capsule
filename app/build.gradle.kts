@@ -13,6 +13,10 @@ val hasReleaseGoogleServices = file("src/release/google-services.json").exists()
 
 val hasValidReleaseConfig = hasRootGoogleServices || hasReleaseGoogleServices
 val hasValidDebugConfig = hasRootGoogleServices || hasDebugGoogleServices
+val enableCloudPush = providers.gradleProperty("enableCloudPush").orNull == "true"
+require(!enableCloudPush || hasValidDebugConfig) {
+    "enableCloudPush requires Android configuration for the team's Firebase test project."
+}
 
 if (hasValidReleaseConfig || hasValidDebugConfig) {
     apply(plugin = "com.google.gms.google-services")
@@ -55,6 +59,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
+        buildConfigField("boolean", "CLOUD_PUSH_ENABLED", enableCloudPush.toString())
         applicationId = "com.example.timecapsule"
         minSdk = 26
         targetSdk = 37
@@ -106,6 +111,7 @@ dependencies {
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.storage)
+    implementation(libs.firebase.messaging)
 
     // Maps & Location
     implementation(libs.play.services.maps)
