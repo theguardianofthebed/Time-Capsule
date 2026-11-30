@@ -15,6 +15,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import coil.load
 import com.example.timecapsule.MainActivity
 import com.example.timecapsule.R
 import com.example.timecapsule.databinding.FragmentS04ContentDraftBinding
@@ -220,8 +221,16 @@ class S04ContentDraftFragment : Fragment() {
                         binding.layoutSpotifyTrack.visibility = View.VISIBLE
                         binding.tvSpotifyTrackName.text = spotifyTrack.name
                         binding.tvSpotifyArtists.text = spotifyTrack.artistNames
+
+                        // Load the selected song's album artwork.
+                        binding.ivSpotifyArtwork.setImageDrawable(null)
+
+                        if (!spotifyTrack.artworkUrl.isNullOrBlank()) {
+                            binding.ivSpotifyArtwork.load(spotifyTrack.artworkUrl)
+                        }
                     } else {
                         binding.layoutSpotifyTrack.visibility = View.GONE
+                        binding.ivSpotifyArtwork.setImageDrawable(null)
                     }
 
                     // Spotify error

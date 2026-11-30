@@ -124,10 +124,10 @@
     <string name="s04_spotify_description">Share a Spotify song that belongs with this memory.</string>
     <string name="s04_spotify_hint">Paste a Spotify track link</string>
     <string name="s04_spotify_lookup">Find song</string>
-    <string name="s04_spotify_remove">Remove</string>
     <string name="s04_spotify_artwork_description">Spotify album artwork</string>
     <string name="s04_spotify_url_label">Spotify track URL</string>
     <string name="s04_btn_continue">Give it a time and place</string>
+    <string name="s04_btn_remove">Remove</string>
     <string name="s04_btn_discard">Discard this draft</string>
     <string name="s04_note_draft_saved">Your draft is saved on this device while you compose.</string>
 

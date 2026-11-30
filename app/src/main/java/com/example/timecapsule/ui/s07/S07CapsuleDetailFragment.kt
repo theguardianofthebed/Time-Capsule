@@ -21,6 +21,7 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import coil.load
 import com.example.timecapsule.MainActivity
 import com.example.timecapsule.R
 import com.example.timecapsule.databinding.FragmentS07CapsuleDetailBinding
@@ -293,6 +294,10 @@ class S07CapsuleDetailFragment : Fragment() {
                 binding.llS07SpotifyCard.visibility = View.VISIBLE
                 binding.tvS07SpotifyTrackName.text = spotifyTrack.name
                 binding.tvS07SpotifyArtist.text = spotifyTrack.artistNames
+                binding.ivS07SpotifyArtwork.setImageDrawable(null)
+                if (!spotifyTrack.artworkUrl.isNullOrBlank()) {
+                    binding.ivS07SpotifyArtwork.load(spotifyTrack.artworkUrl)
+                }
 
                 binding.btnS07OpenSpotify.setOnClickListener {
                     val spotifyUrl = Uri.parse(

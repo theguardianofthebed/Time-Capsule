@@ -10,6 +10,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import coil.load
 import com.example.timecapsule.MainActivity
 import com.example.timecapsule.R
 import com.example.timecapsule.domain.model.PublicationPhase
@@ -215,18 +216,28 @@ class S06ConfirmSendFragment : Fragment() {
                     }
 
                     // Spotify track
+                    // Spotify track
                     val spotifyTrack = state.spotifyTrack
-                    if (spotifyTrack != null) {
-                        binding.tvReviewSpotifyTrack.text = "♫ ${spotifyTrack.name}"
-                        binding.tvReviewSpotifyTrack.visibility = View.VISIBLE
 
+                    if (spotifyTrack != null) {
+                        binding.llReviewSpotifyTrack.visibility = View.VISIBLE
+
+                        binding.tvReviewSpotifyTrack.text = "♫ ${spotifyTrack.name}"
                         binding.tvReviewSpotifyArtists.text = spotifyTrack.artistNames
-                        binding.tvReviewSpotifyArtists.visibility = View.VISIBLE
+
+                        // Clear any previous artwork before loading the new one.
+                        binding.ivReviewSpotifyArtwork.setImageDrawable(null)
+
+                        if (!spotifyTrack.artworkUrl.isNullOrBlank()) {
+                            binding.ivReviewSpotifyArtwork.load(spotifyTrack.artworkUrl)
+                        }
                     } else {
+                        binding.llReviewSpotifyTrack.visibility = View.GONE
+
                         binding.tvReviewSpotifyTrack.text = ""
-                        binding.tvReviewSpotifyTrack.visibility = View.GONE
                         binding.tvReviewSpotifyArtists.text = ""
-                        binding.tvReviewSpotifyArtists.visibility = View.GONE
+
+                        binding.ivReviewSpotifyArtwork.setImageDrawable(null)
                     }
 
                     binding.tvReviewUnlockAt.text = reviewCondition(state)

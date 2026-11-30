@@ -208,23 +208,48 @@
                     android:textSize="12sp"
                     android:visibility="gone" />
 
-                <TextView
-                    android:id="@+id/tvReviewSpotifyTrack"
+                <LinearLayout
+                    android:id="@+id/llReviewSpotifyTrack"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:textColor="#3D3933"
-                    android:textSize="13sp"
-                    android:visibility="gone" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
 
-                <TextView
-                    android:id="@+id/tvReviewSpotifyArtists"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:textColor="@color/capsule_text_body"
-                    android:textSize="12sp"
-                    android:visibility="gone" />
+                    <ImageView
+                        android:id="@+id/ivReviewSpotifyArtwork"
+                        android:layout_width="64dp"
+                        android:layout_height="64dp"
+                        android:background="@color/capsule_primary"
+                        android:contentDescription="Spotify album artwork"
+                        android:scaleType="centerCrop" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvReviewSpotifyTrack"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:textColor="#3D3933"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/tvReviewSpotifyArtists"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:textColor="@color/capsule_text_body"
+                            android:textSize="12sp" />
+
+                    </LinearLayout>
+
+                </LinearLayout>
 
                 <View
                     android:layout_width="match_parent"
