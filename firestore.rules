@@ -62,12 +62,45 @@ service cloud.firestore {
       );
     }
 
+    function validSpotifyTrack(track) {
+      return track is map
+        && track.keys().hasOnly([
+          'id',
+          'name',
+          'artistNames',
+          'artworkUrl'
+        ])
+        && track.keys().hasAll([
+          'id',
+          'name',
+          'artistNames',
+          'artworkUrl'
+        ])
+        && track.id is string
+        && track.id.matches('^[A-Za-z0-9]{22}$')
+        && track.name is string
+        && track.name.size() > 0
+        && track.name.size() <= 500
+        && track.artistNames is string
+        && track.artistNames.size() > 0
+        && track.artistNames.size() <= 1000
+        && (
+          track.artworkUrl == null
+          || (
+            track.artworkUrl is string
+            && track.artworkUrl.matches('^https://.*')
+            && track.artworkUrl.size() <= 2048
+          )
+        );
+    }
+
     function validMetadata(data, capsuleId) {
       return data.keys().hasOnly([
           'capsuleId',
           'senderId',
           'recipientId',
           'title',
+          'spotifyTrack',
           'lockMode',
           'unlockAt',
           'location',
@@ -99,6 +132,7 @@ service cloud.firestore {
         && data.recipientId is string
         && data.recipientId.size() > 0
         && (!('title' in data) || data.title is string)
+        && (!('spotifyTrack' in data) || validSpotifyTrack(data.spotifyTrack))
         && validLock(data)
         && data.hasPhoto is bool
         && (

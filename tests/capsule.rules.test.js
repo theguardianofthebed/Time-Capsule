@@ -185,6 +185,7 @@ describe("Capsule Firestore security rules", () => {
         includeContent = true,
         metadataDigest = snapshotDigest,
         contentDigest = snapshotDigest,
+        spotifyTrack = undefined,
     } = {}) {
         const db = testEnv.authenticatedContext(senderUid).firestore();
 
@@ -202,6 +203,10 @@ describe("Capsule Firestore security rules", () => {
             snapshotDigest: metadataDigest,
             unlocked: false,
         };
+
+        if (spotifyTrack !== undefined) {
+            metadata.spotifyTrack = spotifyTrack;
+        }
 
         const content = {
             capsuleId,
@@ -529,6 +534,48 @@ describe("Capsule Firestore security rules", () => {
                 unlocked: true,
                 unlockedAt: serverTimestamp(),
                 title: "Changed title",
+            })
+        );
+    });
+
+    // Optional Spotify track metadata tests
+
+    it("allows capsule creation with valid Spotify track metadata", async () => {
+        await assertSucceeds(
+            attemptPairedCreate({
+                spotifyTrack: {
+                    id: "1234567890123456789012",
+                    name: "Example Song",
+                    artistNames: "Example Artist",
+                    artworkUrl: "https://example.com/artwork.jpg",
+                },
+            })
+        );
+    });
+
+    it("denies capsule creation with an invalid Spotify track ID", async () => {
+        await assertFails(
+            attemptPairedCreate({
+                spotifyTrack: {
+                    id: "invalid-track-id",
+                    name: "Example Song",
+                    artistNames: "Example Artist",
+                    artworkUrl: null,
+                },
+            })
+        );
+    });
+
+    it("denies Spotify track metadata with unexpected fields", async () => {
+        await assertFails(
+            attemptPairedCreate({
+                spotifyTrack: {
+                    id: "1234567890123456789012",
+                    name: "Example Song",
+                    artistNames: "Example Artist",
+                    artworkUrl: null,
+                    audioUrl: "https://example.com/audio.mp3",
+                },
             })
         );
     });

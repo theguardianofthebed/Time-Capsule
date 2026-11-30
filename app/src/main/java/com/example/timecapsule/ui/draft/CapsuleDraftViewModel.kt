@@ -9,6 +9,7 @@ import com.example.timecapsule.data.media.PhotoDraftRecord
 import com.example.timecapsule.data.media.PhotoDraftStorage
 import com.example.timecapsule.data.recovery.ForegroundRecoveryCoordinator
 import com.example.timecapsule.data.session.StorageSession
+import com.example.timecapsule.data.SpotifyTrackLookup
 import com.example.timecapsule.domain.model.CapsuleDraft
 import com.example.timecapsule.domain.model.CapsuleLock
 import com.example.timecapsule.domain.model.LocationTarget
@@ -63,6 +64,9 @@ data class CapsuleDraftUiState(
     val title: String = "",
     val text: String = "",
     val spotifyTrack: SpotifyTrack? = null,
+    val spotifyUrl: String = "",
+    val spotifyLookupBusy: Boolean = false,
+    val spotifyError: String? = null,
     val localPhotoUri: String? = null,
     val photoName: String? = null,
     val photoSizeBytes: Long? = null,
@@ -111,6 +115,8 @@ class CapsuleDraftViewModel(
     val uiState: StateFlow<CapsuleDraftUiState> = _uiState.asStateFlow()
 
     private var activeLookupToken: Long = 0L
+    private val spotifyTrackLookup = SpotifyTrackLookup()
+    private var spotifyLookupToken = 0L
     private var photoToken = 0L
     private var photoInput: PhotoDraftStorage? = null
     private val photoSaveMutex = Mutex()
@@ -440,6 +446,7 @@ class CapsuleDraftViewModel(
         photoToken++
         publicationToken++
         activeLookupToken++
+        spotifyLookupToken++
         if (target == null) {
             _uiState.value = CapsuleDraftUiState(activeSessionUid = session.uid)
             session.uid?.let { selectFutureMe(it) }
@@ -461,6 +468,113 @@ class CapsuleDraftViewModel(
     fun updateText(newText: String) {
         if (!_uiState.value.editable) return
         _uiState.update { it.copy(text = newText) }
+        persistPhotoDraft()
+    }
+
+
+    /** Updates the Spotify URL and invalidates any previous selection or lookup. */
+    fun updateSpotifyUrl(newUrl: String) {
+        if (!_uiState.value.editable) return
+
+        spotifyLookupToken++
+
+        _uiState.update {
+            it.copy(
+                spotifyUrl = newUrl,
+                spotifyTrack = null,
+                spotifyLookupBusy = false,
+                spotifyError = null
+            )
+        }
+
+        persistPhotoDraft()
+    }
+
+    /** Looks up a Spotify track through the Firebase Functions Emulator. */
+    fun lookupSpotifyTrack() {
+        val state = _uiState.value
+        if (!state.editable || state.spotifyLookupBusy) return
+
+        val url = state.spotifyUrl.trim()
+        if (url.isBlank()) {
+            _uiState.update {
+                it.copy(spotifyError = "Please paste a Spotify track link.")
+            }
+            return
+        }
+
+        val token = ++spotifyLookupToken
+        val capsuleId = state.capsuleId
+        val capturedSession = observedSession
+
+        _uiState.update {
+            it.copy(
+                spotifyLookupBusy = true,
+                spotifyError = null,
+                spotifyTrack = null
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val track = spotifyTrackLookup.lookup(url)
+
+                val latest = _uiState.value
+                if (token != spotifyLookupToken ||
+                    latest.capsuleId != capsuleId ||
+                    latest.spotifyUrl.trim() != url ||
+                    observedSession != capturedSession ||
+                    accountSessionManager.currentSession() != capturedSession
+                ) {
+                    return@launch
+                }
+
+                _uiState.update {
+                    it.copy(
+                        spotifyTrack = track,
+                        spotifyLookupBusy = false,
+                        spotifyError = null
+                    )
+                }
+
+                persistPhotoDraft()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val latest = _uiState.value
+                if (token == spotifyLookupToken &&
+                    latest.capsuleId == capsuleId &&
+                    latest.spotifyUrl.trim() == url &&
+                    observedSession == capturedSession &&
+                    accountSessionManager.currentSession() == capturedSession
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            spotifyLookupBusy = false,
+                            spotifyError = error.message
+                                ?: "Could not find this Spotify track."
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** Removes the selected Spotify track from the draft. */
+    fun removeSpotifyTrack() {
+        if (!_uiState.value.editable) return
+
+        spotifyLookupToken++
+
+        _uiState.update {
+            it.copy(
+                spotifyUrl = "",
+                spotifyTrack = null,
+                spotifyLookupBusy = false,
+                spotifyError = null
+            )
+        }
+
         persistPhotoDraft()
     }
 
@@ -908,9 +1022,11 @@ class CapsuleDraftViewModel(
                     publicationBusy = false,
                     recoveryBusy = false,
                     recoveryBlocked = false,
-                    publicationMessage = if (recovered.phase == PublicationPhase.SENT) R.string.publication_sent
-                        else if (recovered.canAbandon) R.string.publication_failed
-                        else R.string.publication_unknown
+                    publicationMessage = if (recovered.canAbandon) {
+                        R.string.publication_failed
+                    } else {
+                        R.string.publication_unknown
+                    }
                 )
             }
         }

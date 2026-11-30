@@ -10,6 +10,7 @@ import com.example.timecapsule.domain.model.OriginalPhotoFormat
 import com.example.timecapsule.domain.model.PublicationPhase
 import com.example.timecapsule.domain.model.RetainedOriginalPhoto
 import com.example.timecapsule.domain.model.SendStatus
+import com.example.timecapsule.domain.model.SpotifyTrack
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.domain.session.SessionSnapshot
 import java.io.IOException
@@ -231,6 +232,53 @@ class PublicationRecoveryTest {
             metadata + ("recipientId" to "other"), payload.content))
         assertFalse(PublicationRecordMatcher.matches(original, metadata,
             payload.content + ("text" to "different")))
+    }
+
+    /** Spotify metadata is published and included in immutable record matching. */
+    @Test fun spotifyTrackIsIncludedInPublicationMetadataAndMatching() {
+        val track = SpotifyTrack(
+            id = "1234567890123456789012",
+            name = "Example Song",
+            artistNames = "Example Artist",
+            artworkUrl = "https://example.com/artwork.jpg"
+        )
+
+        val original = FrozenCapsuleOperation.freeze(
+            draft().copy(spotifyTrack = track),
+            "sender",
+            "UTC",
+            now
+        )
+
+        val payload = CapsulePublicationPayload.from(original)
+        val metadata = payload.metadata + ("createdAt" to now)
+
+        assertEquals(
+            mapOf(
+                "id" to track.id,
+                "name" to track.name,
+                "artistNames" to track.artistNames,
+                "artworkUrl" to track.artworkUrl
+            ),
+            payload.metadata["spotifyTrack"]
+        )
+
+        assertTrue(
+            PublicationRecordMatcher.matches(original, metadata, payload.content)
+        )
+
+        assertFalse(
+            PublicationRecordMatcher.matches(
+                original,
+                metadata + ("spotifyTrack" to mapOf(
+                    "id" to track.id,
+                    "name" to "Different Song",
+                    "artistNames" to track.artistNames,
+                    "artworkUrl" to track.artworkUrl
+                )),
+                payload.content
+            )
+        )
     }
 
     /** Locked self-send recovery does not require weakening protected-content authorization. */

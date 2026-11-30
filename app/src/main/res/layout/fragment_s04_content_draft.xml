@@ -171,6 +171,7 @@
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
+            <!-- Photo Attachment Section -->
             <EditText
                 android:id="@+id/etCapsuleBody"
                 android:layout_width="match_parent"
@@ -185,7 +186,6 @@
                 android:textColor="#3D3933"
                 android:textSize="15sp" />
 
-            <!-- Photo Attachment Section -->
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -272,10 +272,112 @@
                     style="?attr/borderlessButtonStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Remove"
+                    android:text="@string/s04_spotify_remove"
                     android:textColor="#865B4B"
                     android:textSize="12sp" />
             </LinearLayout>
+
+            <!-- Optional Spotify Track Section -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:labelFor="@id/etSpotifyUrl"
+                android:text="@string/s04_spotify_label"
+                android:textColor="#3D3933"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/s04_spotify_description"
+                android:textColor="@color/capsule_text_body"
+                android:textSize="12sp" />
+
+            <EditText
+                android:autofillHints="url"
+                android:id="@+id/etSpotifyUrl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@android:drawable/editbox_background"
+                android:inputType="textUri"
+                android:padding="12dp"
+                android:textColor="#3D3933"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnLookupSpotify"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:backgroundTint="#865B4B"
+                android:text="@string/s04_spotify_lookup"
+                android:textColor="#FFFDF9" />
+
+            <LinearLayout
+                android:id="@+id/layoutSpotifyTrack"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="#EFECE6"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="12dp"
+                android:visibility="gone">
+
+                <ImageView
+                    android:id="@+id/ivSpotifyArtwork"
+                    android:layout_width="56dp"
+                    android:layout_height="56dp"
+                    android:layout_marginEnd="10dp"
+                    android:contentDescription="@string/s04_spotify_artwork_description"
+                    android:scaleType="centerCrop" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvSpotifyTrackName"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textColor="#3D3933"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvSpotifyArtists"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:textColor="@color/capsule_text_body"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnRemoveSpotify"
+                    style="?attr/borderlessButtonStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/s04_spotify_remove"
+                    android:textColor="#865B4B"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvSpotifyError"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:accessibilityLiveRegion="polite"
+                android:textColor="#B00020"
+                android:textSize="12sp"
+                android:visibility="gone" />
 
             <!-- Error / Status Notice -->
             <TextView

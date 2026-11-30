@@ -40,6 +40,14 @@ data class CapsulePublicationPayload(
                 "unlockedAt" to null
             )
             operation.title?.let { metadata["title"] = it }
+            operation.spotifyTrack?.let { track ->
+                metadata["spotifyTrack"] = mapOf(
+                    "id" to track.id,
+                    "name" to track.name,
+                    "artistNames" to track.artistNames,
+                    "artworkUrl" to track.artworkUrl
+                )
+            }
             return CapsulePublicationPayload(metadata, mapOf(
                 "capsuleId" to operation.capsuleId,
                 "text" to operation.text,
