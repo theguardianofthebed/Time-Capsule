@@ -92,7 +92,9 @@ class FrozenOperationJournal(
             require(fields.required("senderUid") == uid)
             require(fields.required("capsuleId") == capsuleId)
             val isOpaque = fields.getProperty("isOpaque", "false").toBooleanStrict()
-            require(version == "1" || version == "2") { "Unsupported operation format." }
+            require(version == "1" || version == "2" || version == "3") {
+                "Unsupported operation format."
+            }
             if (isOpaque) {
                 val operation = FrozenCapsuleOperation.opaque(uid, capsuleId, fields.required("snapshotDigest"))
                 operation.verify()
@@ -138,7 +140,9 @@ class FrozenOperationJournal(
                     fields.getProperty("unlockAt")?.let(Instant::parse), location),
                 fields.required("creationZone"), photo, fields.required("snapshotDigest"),
                 isOpaque = false,
-                spotifyTrack = spotifyTrack
+                spotifyTrack = spotifyTrack,
+                senderDisplayName = fields.getProperty("senderDisplayName"),
+                recipientDisplayName = fields.getProperty("recipientDisplayName")
             )
             operation.verify()
             FrozenOperationRecord(operation, PublicationPhase.valueOf(fields.required("phase")),
@@ -236,6 +240,7 @@ class FrozenOperationJournal(
             "version",
             when {
                 operation.isOpaque -> "2"
+                operation.senderDisplayName != null || operation.recipientDisplayName != null -> "3"
                 operation.spotifyTrack != null -> "2"
                 else -> "1"
             }
@@ -256,6 +261,8 @@ class FrozenOperationJournal(
         setProperty("capsuleId", operation.capsuleId)
         setProperty("senderUid", operation.senderUid)
         setProperty("recipientUid", operation.recipientUid)
+        operation.senderDisplayName?.let { setProperty("senderDisplayName", it) }
+        operation.recipientDisplayName?.let { setProperty("recipientDisplayName", it) }
         operation.title?.let { setProperty("title", it) }
         setProperty("text", operation.text)
         setProperty("creationZone", operation.creationZone)

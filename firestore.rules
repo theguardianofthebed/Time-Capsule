@@ -99,6 +99,8 @@ service cloud.firestore {
           'capsuleId',
           'senderId',
           'recipientId',
+          'senderDisplayName',
+          'recipientDisplayName',
           'title',
           'spotifyTrack',
           'lockMode',
@@ -131,6 +133,14 @@ service cloud.firestore {
         && data.senderId.size() > 0
         && data.recipientId is string
         && data.recipientId.size() > 0
+        && (!('senderDisplayName' in data) ||
+            (data.senderDisplayName is string &&
+             data.senderDisplayName.size() > 0 &&
+             data.senderDisplayName.size() <= 120))
+        && (!('recipientDisplayName' in data) ||
+            (data.recipientDisplayName is string &&
+             data.recipientDisplayName.size() > 0 &&
+             data.recipientDisplayName.size() <= 120))
         && (!('title' in data) || data.title is string)
         && (!('spotifyTrack' in data) || validSpotifyTrack(data.spotifyTrack))
         && validLock(data)

@@ -39,21 +39,23 @@ data class CapsulePublicationPayload(
                 "unlocked" to false,
                 "unlockedAt" to null
             )
+            operation.senderDisplayName?.let { metadata["senderDisplayName"] = it }
+            operation.recipientDisplayName?.let { metadata["recipientDisplayName"] = it }
             operation.title?.let { metadata["title"] = it }
+            operation.spotifyTrack?.let { track ->
+                metadata["spotifyTrack"] = mapOf(
+                    "id" to track.id,
+                    "name" to track.name,
+                    "artistNames" to track.artistNames,
+                    "artworkUrl" to track.artworkUrl
+                )
+            }
 
             return CapsulePublicationPayload(metadata, mapOf(
                 "capsuleId" to operation.capsuleId,
                 "text" to operation.text,
                 "photoObjectPath" to operation.photoObjectPath,
-                "snapshotDigest" to operation.snapshotDigest,
-                "spotifyTrack" to operation.spotifyTrack?.let { track ->
-                    mapOf(
-                        "id" to track.id,
-                        "name" to track.name,
-                        "artistNames" to track.artistNames,
-                        "artworkUrl" to track.artworkUrl
-                    )
-                }
+                "snapshotDigest" to operation.snapshotDigest
             ))
         }
     }

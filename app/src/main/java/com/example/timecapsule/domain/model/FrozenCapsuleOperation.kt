@@ -27,7 +27,9 @@ data class FrozenCapsuleOperation(
     val photo: RetainedOriginalPhoto?,
     val snapshotDigest: String,
     val isOpaque: Boolean = false,
-    val spotifyTrack: SpotifyTrack? = null
+    val spotifyTrack: SpotifyTrack? = null,
+    val senderDisplayName: String? = null,
+    val recipientDisplayName: String? = null
 ) {
     /** Returns the one approved remote path, without exposing a public download URL. */
     val photoObjectPath: String?
@@ -77,7 +79,14 @@ data class FrozenCapsuleOperation(
      */
     fun canonicalPayload(): String = buildString {
         require(!isOpaque) { "Opaque evidence has no publication payload." }
-        append(if (spotifyTrack == null) "timecapsule-operation-v1\n" else "timecapsule-operation-v2\n")
+        append(
+            when {
+                senderDisplayName != null || recipientDisplayName != null ->
+                    "timecapsule-operation-v3\n"
+                spotifyTrack != null -> "timecapsule-operation-v2\n"
+                else -> "timecapsule-operation-v1\n"
+            }
+        )
         val location = lock.location
         val values = listOf(
             capsuleId, senderUid, recipientUid, title, text, lock.mode.name,
@@ -117,6 +126,19 @@ data class FrozenCapsuleOperation(
                 }
             }
         }
+        if (senderDisplayName != null || recipientDisplayName != null) {
+            for (value in listOf(senderDisplayName, recipientDisplayName)) {
+                if (value == null) {
+                    append("-1:\n")
+                } else {
+                    val bytes = Charsets.UTF_8.newEncoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .encode(CharBuffer.wrap(value)).remaining()
+                    append(bytes).append(':').append(value).append('\n')
+                }
+            }
+        }
     }
 
     /** Recomputes the immutable content fingerprint for recovery and server reconciliation. */
@@ -138,17 +160,25 @@ data class FrozenCapsuleOperation(
             draft: CapsuleDraft,
             senderUid: String,
             creationZone: String,
-            now: Instant
+            now: Instant,
+            senderDisplayName: String? = null
         ): FrozenCapsuleOperation {
             draft.lock.unlockAt?.let { require(it.isAfter(now)) { "Select a future unlock time." } }
-            return fromConfirmedDraft(draft, senderUid, creationZone)
+            return fromConfirmedDraft(
+                draft,
+                senderUid,
+                creationZone,
+                senderDisplayName = senderDisplayName
+            )
         }
 
         /** Rebuilds confirmed content for comparison without changing an existing send's time. */
         fun fromConfirmedDraft(
             draft: CapsuleDraft,
             senderUid: String,
-            creationZone: String
+            creationZone: String,
+            senderDisplayName: String? = null,
+            recipientDisplayName: String? = draft.recipientDisplayName
         ): FrozenCapsuleOperation {
             require(draft.isRecipientConfirmed) { "Confirm the recipient before sending." }
             require(draft.localPhotoUri.isNullOrBlank() || draft.originalPhoto != null) {
@@ -157,7 +187,9 @@ data class FrozenCapsuleOperation(
             val candidate = FrozenCapsuleOperation(
                 draft.capsuleId, senderUid, draft.recipientUid, draft.title, draft.text,
                 draft.lock, creationZone, draft.originalPhoto, "",
-                spotifyTrack = draft.spotifyTrack
+                spotifyTrack = draft.spotifyTrack,
+                senderDisplayName = senderDisplayName?.trim()?.takeIf { it.isNotEmpty() },
+                recipientDisplayName = recipientDisplayName?.trim()?.takeIf { it.isNotEmpty() }
             )
             return candidate.copy(snapshotDigest = candidate.calculateDigest()).also { it.verify() }
         }
