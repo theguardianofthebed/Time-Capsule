@@ -84,3 +84,27 @@ Published for independent review in [Draft PR #51](https://github.com/theguardia
 User J owns this pass. User G's independent review is pending. Project development environment specification: Android Studio Agent Mode.
 
 The unmodified eighth-review commit passed 463 JVM tests when rerun. Its Firestore tests supplied final results and its Auth test stopped at blank-email validation. The ninth revision removed the result shortcut and verified both adapters using SDK tasks. In two temporary mutation runs, 14 distinct tests failed for the expected reason. After restoring the production behavior all 21 selected tests and all 468 JVM tests passed. No manual testing was performed. The [technical handoff](../../agent-tools/handoffs/issue-22-native-ui-recovery.md#ninth-review--29-november-2026) records each production function, failure and corrected outcome for [Draft PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51).
+
+## Issue #52 · First Implementation: System Camera Photo Attachment (29 November 2026)
+
+- Work period: 29 November 2026 (KST). Scope: Approved Stretch. Human reviewer: User G (nominated/pending).
+- Target Branch: `feature/52-system-camera-photo` from merged `main` commit `9fa1151b3f43ee0f0d9029785102c69faf9728a9`. [Issue #52](https://github.com/theguardianofthebed/Time-Capsule/issues/52).
+- Configured non-exported `FileProvider` with authority `${applicationId}.camera.fileprovider` mapping to private `cacheDir/camera_staging` (`camera_staging_paths.xml`). Added `<queries>` for `android.media.action.IMAGE_CAPTURE` in `AndroidManifest.xml`.
+- Implemented photo choice dialog in `S04ContentDraftFragment.kt` ("Choose photo" via gallery picker, "Take photo" via `ActivityResultContracts.TakePicture`).
+- Added durable draft save barrier (`persistPhotoDraftSuspend`) before camera launch and bound request ownership to session generation, active UID, capsule ID, unique request ID and staging file URI (`PendingCameraRequest`) in `CapsuleDraftViewModel.kt`.
+- Added double-tap and busy guards, correlation handling (`onCameraResult`), and quiet cancellation restoring usable UI without corrupting draft text or existing photo.
+- Implemented display-only EXIF orientation matrix rotation in `ExifOrientationHelper.kt`, applied in `AndroidPhotoInput.preview()` and `S07CapsuleDetailFragment.decodeSampledBitmap()`, preserving stored original file bytes and SHA-256 digests.
+- Integrated camera staging directory cleanup into `AccountCleanupOrchestrator.kt` and `TimeCapsuleApplication.kt` during account logout or switch.
+- Added 5 new unit tests in `SystemCameraPhotoTest.kt`.
+- Automated verification: 473 JVM unit tests passed (`./gradlew :app:testDebugUnitTest`), debug APK assembled (`./gradlew :app:assembleDebug`), lint clean (0 errors), readiness preflight valid (`py tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json` -> `PREFLIGHT_RECORD_VALID`).
+- User J's personal review, manual fixes, and course submission remain pending student input. User G's independent review is pending.
+
+## Issue #52 · Second Review: Final Bounded Corrections (29 November 2026)
+
+- Work period: 29 November 2026 (KST). Scope: Approved Stretch. Human reviewer: User G.
+- Target PR: [PR #54](https://github.com/theguardianofthebed/Time-Capsule/pull/54). Branch: `feature/52-system-camera-photo`.
+- Corrected disposal after durable draft journal save in `CapsuleDraftViewModel.kt` (`selectPhotoInternal`), ensuring that `sameSessionAndDraft` preserves a durably written draft in the journal when ViewModel 1 is cleared, so fresh ViewModel 2 restores the photo without data loss.
+- Updated `CameraStaging.release()` and `sweep()` so that required account cleanup fails closed (`OperationResult.Unavailable`) if URI revocation or file deletion fails, keeping `pending-cleanup.properties` on disk until a successful retry.
+- Added 2 new unit tests in `SystemCameraPhotoTest.kt`: `disposalAfterDurableJournalSavePreservesAdoptedPhotoForFreshViewModel` and `uriRevocationFailureDuringAccountCleanup_failsClosedAndKeepsPendingObligation`.
+- Automated verification: 494 JVM unit tests passed (`./gradlew :app:testDebugUnitTest`), debug APK assembled (`./gradlew :app:assembleDebug`), AndroidTest APK assembled (`./gradlew :app:assembleDebugAndroidTest`), lint clean (0 errors), readiness preflight valid (`py tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json` -> `PREFLIGHT_RECORD_VALID`), manifest valid (`py tools/check_readiness.py --validate-manifest` -> `MANIFEST_VALID`), 20 Python tests passed, `git diff --check` clean.
+- User J's personal review, manual physical device checks, and course submission remain pending student input. User G's independent review is pending.

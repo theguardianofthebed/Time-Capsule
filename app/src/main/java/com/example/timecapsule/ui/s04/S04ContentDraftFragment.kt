@@ -1,5 +1,12 @@
 package com.example.timecapsule.ui.s04
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.result.ActivityResultLauncher
+import com.example.timecapsule.data.media.CameraStaging
 import android.os.Bundle
 import android.os.Build
 import androidx.activity.result.PickVisualMediaRequest
@@ -21,6 +28,7 @@ import com.example.timecapsule.databinding.FragmentS04ContentDraftBinding
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.ui.ViewModelFactory
 import com.example.timecapsule.ui.draft.CapsuleDraftViewModel
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 
@@ -55,6 +63,35 @@ class S04ContentDraftFragment : Fragment() {
         if (uri != null) viewModel.selectPhoto(photoInput, uri.toString())
     }
 
+    private var cameraLauncher: ActivityResultLauncher<Uri>? = null
+    private var viewCameraId: String? = null
+
+    /** The platform returns a Boolean; the unique registry key preserves the launch identity. */
+    private fun bindCamera(id: String): ActivityResultLauncher<Uri> {
+        unbindCamera()
+        viewCameraId = id
+        return requireActivity().activityResultRegistry.register("camera:$id", CapturePhoto()) { success ->
+            viewModel.onCameraResult(id, success, photoInput)
+            // The registry completes dispatch after this callback returns. Unregister on rebind or destruction.
+        }.also { cameraLauncher = it }
+    }
+
+    /** Explicitly grant the camera app access to only this output URI, including older handlers. */
+    private class CapturePhoto : ActivityResultContracts.TakePicture() {
+        override fun createIntent(context: Context, input: Uri): Intent =
+            super.createIntent(context, input).apply {
+                clipData = ClipData.newRawUri("photo", input)
+                addFlags(CameraStaging.FLAGS)
+            }
+    }
+
+    /** Release the callback when the Fragment's view goes away. */
+    private fun unbindCamera() {
+        cameraLauncher?.unregister()
+        cameraLauncher = null
+        viewCameraId = null
+    }
+
     /** Inflates the content form and selected-photo preview. */
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -80,6 +117,8 @@ class S04ContentDraftFragment : Fragment() {
 
         viewModel.syncSessionState(mainActivity.container.repository, mainActivity.container.recoveryCoordinator)
 
+        viewCameraId = viewModel.getPendingCameraRequest()?.requestId
+        viewModel.outstandingCameraId()?.let { bindCamera(it) }
         setupTextWatchers()
         binding.btnBack.setOnClickListener { (requireActivity() as MainActivity).navigateBack() }
         setupClickListeners()
@@ -118,15 +157,60 @@ class S04ContentDraftFragment : Fragment() {
         })
     }
 
-    /** Launches one-image selection and handles editable draft actions without publishing. */
+    /** Displays options for attaching a photo via gallery picker or taking a new photo with system camera. */
+    private fun showPhotoChoiceDialog() {
+        val state = viewModel.uiState.value
+        if (!state.editable || state.photoBusy) return
+
+        val builder = MaterialAlertDialogBuilder(requireContext())
+        builder.setTitle(R.string.s04_photo_dialog_title)
+        val options = arrayOf(
+            getString(R.string.s04_photo_option_choose),
+            getString(R.string.s04_photo_option_take)
+        )
+        builder.setItems(options) { dialog, which ->
+            when (which) {
+                0 -> launchPhotoPicker()
+                1 -> launchCamera()
+            }
+            dialog.dismiss()
+        }
+        builder.show()
+    }
+
+    private fun launchPhotoPicker() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } else {
+            documentLauncher.launch(arrayOf("image/jpeg", "image/png"))
+        }
+    }
+
+    /** Prepare in the view scope so destruction cancels an unfinished save. Launch synchronously once claimed. */
+    private fun launchCamera() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val request = viewModel.prepareCameraLaunch(requireContext()) ?: return@launch
+            if (!viewLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+                !viewModel.claimCameraLaunch(request)) {
+                viewModel.cancelCamera(request.requestId)
+                return@launch
+            }
+            try {
+                bindCamera(request.requestId).launch(request.contentUri)
+            } catch (_: ActivityNotFoundException) {
+                unbindCamera()
+                viewModel.cancelCamera(request.requestId, R.string.s04_camera_unavailable)
+            } catch (_: RuntimeException) {
+                unbindCamera()
+                viewModel.cancelCamera(request.requestId, R.string.s04_camera_launch_failure)
+            }
+        }
+    }
+
+    /** Launches choice dialog for photo acquisition and handles editable draft actions. */
     private fun setupClickListeners() {
         binding.btnAttachPhoto.setOnClickListener {
-            // Older devices use OPEN_DOCUMENT; the private copy removes future URI dependency.
-            if (Build.VERSION.SDK_INT >= 33) {
-                photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            } else {
-                documentLauncher.launch(arrayOf("image/jpeg", "image/png"))
-            }
+            showPhotoChoiceDialog()
         }
 
         binding.btnRemovePhoto.setOnClickListener {
@@ -217,6 +301,10 @@ class S04ContentDraftFragment : Fragment() {
 
     /** Releases view references; draft work remains owned by the activity ViewModel. */
     override fun onDestroyView() {
+        if (activity?.isChangingConfigurations != true && ::viewModel.isInitialized) {
+            viewCameraId?.let { viewModel.cancelCamera(it) }
+        }
+        unbindCamera()
         super.onDestroyView()
         _binding = null
     }

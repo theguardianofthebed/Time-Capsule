@@ -13,10 +13,15 @@ class StorageSession internal constructor(
         val lock = Any()
     }
 
+    private var invalidated = false
+
+    /** Serializes cancellation of this operation's handle with its last authorized private-file commit. */
+    internal fun invalidate() = synchronized(lock) { invalidated = true }
+
     /** Called under [lock] before opening or replacing a protected file. */
     internal fun requireOwner(uid: String) {
         check(Thread.holdsLock(lock))
-        if (!origin.isAuthenticated || origin.uid != uid || current() != origin) {
+        if (invalidated || !origin.isAuthenticated || origin.uid != uid || current() != origin) {
             throw IOException("Account session changed before the private file could be saved.")
         }
     }

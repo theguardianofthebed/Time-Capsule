@@ -120,6 +120,11 @@
     <string name="s04_btn_add_photo">Add a little visual memory</string>
     <string name="s04_subtext_photo">Attach one JPEG or PNG photo (up to 5 MiB).</string>
     <string name="s04_photo_notice">Attach one JPEG or PNG photo (up to 5 MiB).</string>
+    <string name="s04_photo_dialog_title">Attach photo</string>
+    <string name="s04_photo_option_choose">Choose photo</string>
+    <string name="s04_photo_option_take">Take photo</string>
+    <string name="s04_camera_launch_failure">Could not open the camera. Try again or choose an existing photo.</string>
+    <string name="s04_camera_unavailable">No camera application is available.</string>
     <string name="s04_btn_continue">Give it a time and place</string>
     <string name="s04_btn_discard">Discard this draft</string>
     <string name="s04_note_draft_saved">Your draft is saved on this device while you compose.</string>
