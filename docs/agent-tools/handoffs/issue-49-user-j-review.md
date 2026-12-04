@@ -23,7 +23,7 @@ FR-01, FR-10, NFR-02, ARC-06, DD-09, DD-18 and DD-24.
 
 - Backend — 53 passing checks. The seven dispatcher cases cover leases, stale binding snapshots, permanent token rejection and retries. Firestore/Storage emulator and wire-format suites add 46. A separate Admin SDK test verified that an orphaned document cannot send and a committed pair is sent only once to the recording sender.
 - Android — 37 targeted JVM tests passed for registration, reminder handling and sign-out ordering. Fourteen Gradle gate checks covered debug and release configuration, missing and mismatched projects, variant precedence, and configuration-cache reuse.
-- The full debug APK, Android unit and lint results are being verified on JDK 25, Gradle 9.6.0 and SDK 37. Real FCM device delivery remains pending.
+- Android — `:app:assembleDebug` passed. `:app:testDebugUnitTest` passed 552 tests across 52 suites with zero skips or failures. `:app:lintDebug` reported 0 errors and 171 warnings. Environment: JDK 25, Gradle 9.6.0, Android SDK 37.
 
 ## Device evidence still needed
 
