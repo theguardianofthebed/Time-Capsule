@@ -575,6 +575,7 @@ class DefaultCapsuleRepository(
                     text = content.text,
                     photoBytes = content.photoBytes,
                     photoFormat = content.photoFormat,
+                    spotifyTrack = content.spotifyTrack,
                     title = summaryTitle,
                     lockMode = summaryLockMode ?: requirements.lockMode,
                     senderUid = (summaryRes as? OperationResult.Success)?.data?.senderUid,
@@ -616,6 +617,7 @@ class DefaultCapsuleRepository(
                         photoObjectPath = photoPath,
                         photoBytes = retained.photoBytes,
                         photoFormat = retained.photoFormat,
+                        spotifyTrack = retained.spotifyTrack,
                         availableOffline = true
                     )
                 )

@@ -88,7 +88,7 @@ service cloud.firestore {
           track.artworkUrl == null
           || (
             track.artworkUrl is string
-            && track.artworkUrl.matches('^https://.*')
+            && track.artworkUrl.matches('^https://i[.]scdn[.]co/[^?#/].*')
             && track.artworkUrl.size() <= 2048
           )
         );
@@ -102,7 +102,6 @@ service cloud.firestore {
           'senderDisplayName',
           'recipientDisplayName',
           'title',
-          'spotifyTrack',
           'lockMode',
           'unlockAt',
           'location',
@@ -142,7 +141,6 @@ service cloud.firestore {
              data.recipientDisplayName.size() > 0 &&
              data.recipientDisplayName.size() <= 120))
         && (!('title' in data) || data.title is string)
-        && (!('spotifyTrack' in data) || validSpotifyTrack(data.spotifyTrack))
         && validLock(data)
         && data.hasPhoto is bool
         && (
@@ -190,35 +188,9 @@ service cloud.firestore {
       )
       && data.snapshotDigest is string
       && data.snapshotDigest.size() > 0
-      && (
-        !data.keys().hasAll(['spotifyTrack'])
+      && (!('spotifyTrack' in data)
         || data.spotifyTrack == null
-        || (
-          data.spotifyTrack is map
-          && data.spotifyTrack.keys().hasOnly([
-            'id',
-            'name',
-            'artistNames',
-            'artworkUrl'
-          ])
-          && data.spotifyTrack.keys().hasAll([
-            'id',
-            'name',
-            'artistNames',
-            'artworkUrl'
-          ])
-          && data.spotifyTrack.id is string
-          && data.spotifyTrack.id.size() > 0
-          && data.spotifyTrack.name is string
-          && data.spotifyTrack.name.size() > 0
-          && data.spotifyTrack.artistNames is string
-          && data.spotifyTrack.artistNames.size() > 0
-          && (
-            data.spotifyTrack.artworkUrl == null
-            || data.spotifyTrack.artworkUrl is string
-          )
-        )
-      );
+        || validSpotifyTrack(data.spotifyTrack));
     }
 
 

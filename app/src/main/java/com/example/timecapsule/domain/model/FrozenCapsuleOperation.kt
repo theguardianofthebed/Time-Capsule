@@ -62,14 +62,6 @@ data class FrozenCapsuleOperation(
             require(it.sha256.matches(Regex("[a-f0-9]{64}")))
             require(it.privateFileName.matches(Regex("[a-f0-9-]{36}\\.original")))
         }
-        spotifyTrack?.let {
-            require(it.id.matches(Regex("[A-Za-z0-9]{22}"))) { "Invalid Spotify track ID." }
-            require(it.name.isNotBlank()) { "Spotify track name is required." }
-            require(it.artistNames.isNotBlank()) { "Spotify artist names are required." }
-            require(it.artworkUrl == null || it.artworkUrl.startsWith("https://")) {
-                "Invalid Spotify artwork URL."
-            }
-        }
         require(snapshotDigest == calculateDigest()) { "Frozen content digest does not match." }
     }
 
@@ -172,6 +164,10 @@ data class FrozenCapsuleOperation(
             )
         }
 
+        /** Omit optional profile labels outside the metadata limit so a valid letter can still send. */
+        private fun publicationDisplayName(value: String?): String? =
+            value?.trim()?.takeIf { it.isNotEmpty() && it.length <= 120 }
+
         /** Rebuilds confirmed content for comparison without changing an existing send's time. */
         fun fromConfirmedDraft(
             draft: CapsuleDraft,
@@ -188,8 +184,8 @@ data class FrozenCapsuleOperation(
                 draft.capsuleId, senderUid, draft.recipientUid, draft.title, draft.text,
                 draft.lock, creationZone, draft.originalPhoto, "",
                 spotifyTrack = draft.spotifyTrack,
-                senderDisplayName = senderDisplayName?.trim()?.takeIf { it.isNotEmpty() },
-                recipientDisplayName = recipientDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+                senderDisplayName = publicationDisplayName(senderDisplayName),
+                recipientDisplayName = publicationDisplayName(recipientDisplayName)
             )
             return candidate.copy(snapshotDigest = candidate.calculateDigest()).also { it.verify() }
         }
@@ -205,8 +201,7 @@ data class FrozenOperationRecord(
     val terminalRejectionConfirmed: Boolean = false,
     val replacementDraftId: String? = null,
     val replacementPrepared: Boolean = false,
-    val hadPhoto: Boolean = false,
-    val hadSpotifyTrack: Boolean = false
+    val hadPhoto: Boolean = false
 )
 
 /** Authenticated recovery state; completed operations never expose their raw compose snapshot. */

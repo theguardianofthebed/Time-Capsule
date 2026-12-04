@@ -108,7 +108,7 @@ class OpaqueRecoveryTest {
         val disk = journalDir.walkTopDown().single { it.name == "$capsuleId.properties" }
         fun fields() = java.util.Properties().apply { disk.inputStream().use { load(it) } }
         val allowed = setOf("version", "isOpaque", "capsuleId", "senderUid", "snapshotDigest",
-            "phase", "hadPhoto", "hadSpotifyTrack", "photoAcknowledged", "hasUnresolvedWrite", "terminalRejectionConfirmed")
+            "phase", "hadPhoto", "photoAcknowledged", "hasUnresolvedWrite", "terminalRejectionConfirmed")
         assertEquals(allowed, fields().stringPropertyNames())
 
         // A legacy opaque file can carry stale display fields and lack explicit photo evidence.

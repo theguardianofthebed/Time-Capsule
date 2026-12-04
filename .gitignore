@@ -105,6 +105,9 @@ signing.properties
 *.pfx
 *.key
 *.pem
+.env
+.env.*
+!/functions/.env.example
 **/service-account*.json
 **/*service-account*.json
 **/*serviceAccount*.json

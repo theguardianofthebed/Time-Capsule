@@ -725,20 +725,155 @@ class Issue21FunctionalCorrectionsTest {
         assertEquals(activity.getString(R.string.s03_empty_received), label.text.toString())
     }
 
+    /** Install working account/publication boundaries and enter the real editable S-04 Fragment. */
+    private fun openCameraScreen(): org.robolectric.android.controller.ActivityController<MainActivity> {
+        val backend = object : CapsuleRepository by repository {
+            override suspend fun recoverPublications(targetSession: SessionSnapshot) =
+                OperationResult.Success(emptyList<RecoveredPublication>())
+        }
+        installContainer(backend)
+        val app = RuntimeEnvironment.getApplication() as TimeCapsuleApplication
+        val info = app.packageManager.resolveContentProvider("${app.packageName}.camera.fileprovider",
+            android.content.pm.PackageManager.GET_META_DATA)
+        Robolectric.buildContentProvider(androidx.core.content.FileProvider::class.java).create(requireNotNull(info))
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        settleScreen()
+        controller.get().navigateToContentDraft()
+        settleScreen()
+        return controller
+    }
+
+    /** Disk reads use the real I/O dispatcher. Drain Fragment transactions until the observable result arrives. */
+    private fun awaitCameraUi(predicate: () -> Boolean) {
+        val until = System.nanoTime() + 8_000_000_000L
+        while (!predicate() && System.nanoTime() < until) {
+            settleScreen()
+            Thread.sleep(5)
+        }
+        assertTrue("Timed out waiting for the camera screen", predicate())
+    }
+
+    /** Tap the rendered attachment control and the system-camera option of the actual choice dialog. */
+    private fun tapTakePhoto(host: MainActivity) {
+        val button = host.findViewById<View>(R.id.btnAttachPhoto)
+        awaitCameraUi { button.isEnabled }
+        button.performClick()
+        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
+        dialog.listView.performItemClick(null, 1, 1L)
+    }
+
+    /** Return the code from Android's registry after inspecting its real URI grant and capture intent. */
+    private fun launchCameraFromScreen(host: MainActivity): Int {
+        tapTakePhoto(host)
+        var started: org.robolectric.shadows.ShadowActivity.IntentForResult? = null
+        awaitCameraUi {
+            if (started == null) started = shadowOf(host).nextStartedActivityForResult
+            started != null
+        }
+        val intent = requireNotNull(started).intent
+        assertEquals(android.provider.MediaStore.ACTION_IMAGE_CAPTURE, intent.action)
+        assertEquals(3, intent.flags and 3)
+        assertEquals("content", intent.clipData!!.getItemAt(0).uri.scheme)
+        return started!!.requestCode
+    }
+
+    /** Deliver the first cancellation again after rotation and a subsequent capture on the same screen. */
+    @Test fun cameraRegistryRecreationAndLateCancellation() {
+        val controller = openCameraScreen()
+        val activity = controller.get()
+        val model = ViewModelProvider(activity)[com.example.timecapsule.ui.draft.CapsuleDraftViewModel::class.java]
+        val firstCode = launchCameraFromScreen(activity)
+        val first = model.getPendingCameraRequest()!!
+        first.stagingFile.writeBytes(requireNotNull(javaClass.getResourceAsStream("/camera/red-blue-rotated.jpg")).use { it.readBytes() })
+        controller.recreate()
+        settleScreen()
+        val rotated = controller.get()
+        assertEquals(first, model.getPendingCameraRequest())
+        rotated.activityResultRegistry.dispatchResult(firstCode, android.app.Activity.RESULT_OK, null)
+        awaitCameraUi { model.getPendingCameraRequest() == null }
+        assertEquals(774L, model.uiState.value.originalPhoto?.sizeBytes)
+        assertFalse(first.stagingFile.exists())
+        val secondCode = launchCameraFromScreen(rotated)
+        val second = model.getPendingCameraRequest()!!
+        for (stale in listOf(android.app.Activity.RESULT_OK, android.app.Activity.RESULT_CANCELED)) {
+            rotated.activityResultRegistry.dispatchResult(firstCode, stale, null)
+            settleScreen()
+            assertEquals(second, model.getPendingCameraRequest())
+            assertTrue(second.stagingFile.isFile)
+        }
+        rotated.activityResultRegistry.dispatchResult(secondCode, android.app.Activity.RESULT_CANCELED, null)
+        awaitCameraUi { model.getPendingCameraRequest() == null }
+        controller.pause().stop().destroy()
+    }
+
+    /** A fresh Activity/ViewModel restores disk fields but cannot consume a previous process's result. */
+    @Test fun cameraSavedRegistryWithoutViewModelDropsOldResultAndSweepsOrphan() {
+        val old = openCameraScreen()
+        val host = old.get()
+        val model = ViewModelProvider(host)[com.example.timecapsule.ui.draft.CapsuleDraftViewModel::class.java]
+        model.updateText("kept across restart")
+        val obsolete = launchCameraFromScreen(host)
+        val output = model.getPendingCameraRequest()!!.stagingFile
+        val saved = android.os.Bundle()
+        old.pause().saveInstanceState(saved).stop().destroy()
+        // A killed process does not run finalizers. Leave those bytes on disk for the startup sweep.
+        output.writeBytes(byteArrayOf(1))
+        val fresh = Robolectric.buildActivity(MainActivity::class.java).create(saved).start().restoreInstanceState(saved).resume().visible()
+        val current = fresh.get()
+        val restored = ViewModelProvider(current)[com.example.timecapsule.ui.draft.CapsuleDraftViewModel::class.java]
+        assertFalse(model === restored)
+        awaitCameraUi { restored.uiState.value.text == "kept across restart" && !output.exists() }
+        val next = launchCameraFromScreen(current)
+        val request = restored.getPendingCameraRequest()
+        current.activityResultRegistry.dispatchResult(obsolete, android.app.Activity.RESULT_OK, null)
+        settleScreen()
+        assertEquals(request, restored.getPendingCameraRequest())
+        assertNull(restored.uiState.value.originalPhoto)
+        current.activityResultRegistry.dispatchResult(next, android.app.Activity.RESULT_CANCELED, null)
+        fresh.pause().stop().destroy()
+    }
+
+    /** A missing intent handler produces recoverable guidance; a subsequent capture can launch. */
+    @Test fun cameraMissingHandlerAllowsRetryFromDialog() {
+        val controller = openCameraScreen()
+        val host = controller.get()
+        val model = ViewModelProvider(host)[com.example.timecapsule.ui.draft.CapsuleDraftViewModel::class.java]
+        shadowOf(host.application).checkActivities(true)
+        try {
+            tapTakePhoto(host)
+            awaitCameraUi { model.uiState.value.photoError == R.string.s04_camera_unavailable }
+            assertFalse(model.uiState.value.photoBusy)
+            assertNull(model.getPendingCameraRequest())
+        } finally {
+            shadowOf(host.application).checkActivities(false)
+        }
+        val code = launchCameraFromScreen(host)
+        host.activityResultRegistry.dispatchResult(code, android.app.Activity.RESULT_CANCELED, null)
+        assertNull(model.uiState.value.photoError)
+        controller.pause().stop().destroy()
+    }
+
     /** Start the real activity and inject only its external data boundaries. */
     private fun openScreen(
         backend: CapsuleRepository,
         manager: AccountSessionManager = AccountSessionManager(fakeAuthAdapter, fakeFirestoreAdapter,
             sessionTracker, storageDispatcher = testDispatcher)
     ): MainActivity {
+        installContainer(backend, manager)
+        val mainAct = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        settleScreen()
+        return mainAct
+    }
+
+    /** Install only collaborators outside the Activity and Android result registry. */
+    private fun installContainer(backend: CapsuleRepository,
+        manager: AccountSessionManager = AccountSessionManager(fakeAuthAdapter, fakeFirestoreAdapter,
+            sessionTracker, storageDispatcher = testDispatcher)) {
         val app = RuntimeEnvironment.getApplication() as TimeCapsuleApplication
         val storage = object : StorageAdapter { override fun isAvailable() = false }
         app.setContainerForTesting(AppDependencyContainer(sessionTracker, fakeAuthAdapter, fakeFirestoreAdapter,
             storage, DefaultLocationAdapter(app), retentionAdapter, backend, manager,
             recoveryCoordinator = ForegroundRecoveryCoordinator(backend, sessionTracker, ioDispatcher = testDispatcher)))
-        val mainAct = Robolectric.buildActivity(MainActivity::class.java).setup().get()
-        settleScreen()
-        return mainAct
     }
 
     /** Drain both the ViewModel dispatcher and Android fragment transactions. */

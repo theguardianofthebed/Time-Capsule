@@ -6,6 +6,7 @@ import {
     beforeAll,
     beforeEach,
     describe,
+    expect,
     it,
 } from "vitest";
 
@@ -186,6 +187,8 @@ describe("Capsule Firestore security rules", () => {
         metadataDigest = snapshotDigest,
         contentDigest = snapshotDigest,
         spotifyTrack = undefined,
+        metadataTrack = undefined,
+        lockMode = "TIME",
     } = {}) {
         const db = testEnv.authenticatedContext(senderUid).firestore();
 
@@ -193,9 +196,9 @@ describe("Capsule Firestore security rules", () => {
             capsuleId,
             senderId: senderUid,
             recipientId: recipientUid,
-            lockMode: "TIME",
-            unlockAt: Timestamp.fromMillis(Date.now() + 60 * 60 * 1000),
-            location: null,
+            lockMode,
+            unlockAt: lockMode === "TIME" ? Timestamp.fromMillis(Date.now() + 3600000) : null,
+            location: lockMode === "LOCATION" ? {latitude: 37, longitude: 127, radiusM: 150} : null,
             hasPhoto: false,
             photoPath: null,
             createdAt: serverTimestamp(),
@@ -204,8 +207,8 @@ describe("Capsule Firestore security rules", () => {
             unlocked: false,
         };
 
-        if (spotifyTrack !== undefined) {
-            metadata.spotifyTrack = spotifyTrack;
+        if (metadataTrack !== undefined) {
+            metadata.spotifyTrack = metadataTrack;
         }
 
         const content = {
@@ -214,6 +217,10 @@ describe("Capsule Firestore security rules", () => {
             photoObjectPath: null,
             snapshotDigest: contentDigest,
         };
+
+        if (spotifyTrack !== undefined) {
+            content.spotifyTrack = spotifyTrack;
+        }
 
         const batch = writeBatch(db);
 
@@ -538,46 +545,40 @@ describe("Capsule Firestore security rules", () => {
         );
     });
 
-    // Optional Spotify track metadata tests
+    const track = {
+        id: "1234567890123456789012",
+        name: "Example Song",
+        artistNames: "Example Artist",
+        artworkUrl: "https://i.scdn.co/image/example",
+    };
 
-    it("allows capsule creation with valid Spotify track metadata", async () => {
-        await assertSucceeds(
-            attemptPairedCreate({
-                spotifyTrack: {
-                    id: "1234567890123456789012",
-                    name: "Example Song",
-                    artistNames: "Example Artist",
-                    artworkUrl: "https://example.com/artwork.jpg",
-                },
-            })
-        );
+    it("keeps the song in protected content through unlock", async () => {
+        await assertSucceeds(attemptPairedCreate({spotifyTrack: track, lockMode: "LOCATION"}));
+        const recipient = testEnv.authenticatedContext(recipientUid).firestore();
+        const metadata = doc(recipient, "capsules", capsuleId);
+        const content = doc(recipient, "protectedContent", capsuleId);
+        expect((await assertSucceeds(getDoc(metadata))).data()).not.toHaveProperty("spotifyTrack");
+        await assertFails(getDoc(content));
+        await assertSucceeds(updateDoc(metadata, {unlocked: true, unlockedAt: serverTimestamp()}));
+        expect((await assertSucceeds(getDoc(content))).data().spotifyTrack).toEqual(track);
+        const outsider = testEnv.authenticatedContext("other").firestore();
+        await assertFails(getDoc(doc(outsider, "protectedContent", capsuleId)));
     });
 
-    it("denies capsule creation with an invalid Spotify track ID", async () => {
-        await assertFails(
-            attemptPairedCreate({
-                spotifyTrack: {
-                    id: "invalid-track-id",
-                    name: "Example Song",
-                    artistNames: "Example Artist",
-                    artworkUrl: null,
-                },
-            })
-        );
+    it("rejects writing a song into participant-readable metadata", async () => {
+        await assertFails(attemptPairedCreate({metadataTrack: track}));
     });
 
-    it("denies Spotify track metadata with unexpected fields", async () => {
-        await assertFails(
-            attemptPairedCreate({
-                spotifyTrack: {
-                    id: "1234567890123456789012",
-                    name: "Example Song",
-                    artistNames: "Example Artist",
-                    artworkUrl: null,
-                    audioUrl: "https://example.com/audio.mp3",
-                },
-            })
-        );
+    it("allows a song without artwork", async () => {
+        await assertSucceeds(attemptPairedCreate({spotifyTrack: {...track, artworkUrl: null}}));
+    });
+
+    it.each([
+        {id: "invalid-track-id"},
+        {artworkUrl: "https://example.org/artwork.jpg"},
+        {audioUrl: "https://example.org/audio.mp3"},
+    ])("rejects invalid protected song fields %j", async (fields) => {
+        await assertFails(attemptPairedCreate({spotifyTrack: {...track, ...fields}}));
     });
 });
 

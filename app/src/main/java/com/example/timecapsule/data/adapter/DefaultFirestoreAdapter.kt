@@ -391,14 +391,12 @@ class DefaultFirestoreAdapter(
                 val name = track["name"] as? String
                 val artistNames = track["artistNames"] as? String
 
-                if (id != null && name != null && artistNames != null) {
-                    SpotifyTrack(
-                        id = id,
-                        name = name,
-                        artistNames = artistNames,
-                        artworkUrl = track["artworkUrl"] as? String
-                    )
-                } else {
+                if (id == null || name == null || artistNames == null) return@let null
+                val artwork = (track["artworkUrl"] as? String)?.takeIf { SpotifyTrack.isValidArtworkUrl(it) }
+                try {
+                    SpotifyTrack(id, name, artistNames, artwork)
+                } catch (_: IllegalArgumentException) {
+                    // A malformed optional attachment must not hide a readable message or photo.
                     null
                 }
             }

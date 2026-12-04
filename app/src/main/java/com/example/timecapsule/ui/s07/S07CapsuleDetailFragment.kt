@@ -10,6 +10,8 @@ import com.example.timecapsule.ui.needsPermissionSettings
 import com.example.timecapsule.ui.requestOrOpenSettings
 import com.example.timecapsule.ui.openAppPermissions
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.widget.Toast
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -21,9 +23,10 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import coil.load
+import com.example.timecapsule.ui.showSpotifyArtwork
 import com.example.timecapsule.MainActivity
 import com.example.timecapsule.R
+import com.example.timecapsule.data.media.ExifOrientationHelper
 import com.example.timecapsule.databinding.FragmentS07CapsuleDetailBinding
 import com.example.timecapsule.domain.model.LockMode
 import com.example.timecapsule.ui.ViewModelFactory
@@ -165,10 +168,7 @@ class S07CapsuleDetailFragment : Fragment() {
             imageRenderJob?.cancel()
             binding.ivS07Photo.setImageDrawable(null)
             binding.ivS07Photo.visibility = View.GONE
-            binding.llS07SpotifyCard.visibility = View.GONE
-            binding.tvS07SpotifyTrackName.text = ""
-            binding.tvS07SpotifyArtist.text = ""
-            binding.btnS07OpenSpotify.setOnClickListener(null)
+            clearSpotifyCard()
             binding.tvS07Headline.text = ""
             binding.tvS07Meta.text = ""
             binding.tvS07LockCondition.text = ""
@@ -294,29 +294,16 @@ class S07CapsuleDetailFragment : Fragment() {
                 binding.llS07SpotifyCard.visibility = View.VISIBLE
                 binding.tvS07SpotifyTrackName.text = spotifyTrack.name
                 binding.tvS07SpotifyArtist.text = spotifyTrack.artistNames
-                binding.ivS07SpotifyArtwork.setImageDrawable(null)
-                if (!spotifyTrack.artworkUrl.isNullOrBlank()) {
-                    binding.ivS07SpotifyArtwork.load(spotifyTrack.artworkUrl)
-                }
-
+                binding.ivS07SpotifyArtwork.showSpotifyArtwork(spotifyTrack.artworkUrl)
                 binding.btnS07OpenSpotify.setOnClickListener {
-                    val spotifyUrl = Uri.parse(
-                        "https://open.spotify.com/track/${Uri.encode(spotifyTrack.id)}"
-                    )
-                    startActivity(Intent(Intent.ACTION_VIEW, spotifyUrl))
+                    if (tracker.currentSession() == state.sessionSnapshot) openSpotifyTrack(spotifyTrack.id)
                 }
             } else {
-                binding.llS07SpotifyCard.visibility = View.GONE
-                binding.tvS07SpotifyTrackName.text = ""
-                binding.tvS07SpotifyArtist.text = ""
-                binding.btnS07OpenSpotify.setOnClickListener(null)
+                clearSpotifyCard()
             }
         } else {
             binding.llS07ContentCard.visibility = View.GONE
-            binding.llS07SpotifyCard.visibility = View.GONE
-            binding.tvS07SpotifyTrackName.text = ""
-            binding.tvS07SpotifyArtist.text = ""
-            binding.btnS07OpenSpotify.setOnClickListener(null)
+            clearSpotifyCard()
             binding.tvS07BodyText.text = ""
             binding.tvS07SignOff.text = ""
             imageRenderJob?.cancel()
@@ -339,6 +326,26 @@ class S07CapsuleDetailFragment : Fragment() {
         action?.let { binding.btnS07Retry.setText(it) }
     }
 
+    /** Cancels a prior image request and detaches the link on every locked or stale state. */
+    private fun clearSpotifyCard() {
+        binding.llS07SpotifyCard.visibility = View.GONE
+        binding.ivS07SpotifyArtwork.showSpotifyArtwork(null)
+        binding.tvS07SpotifyTrackName.text = ""
+        binding.tvS07SpotifyArtist.text = ""
+        binding.btnS07OpenSpotify.setOnClickListener(null)
+    }
+
+    /** Android routes the HTTPS app link to Spotify or a browser; a missing handler is recoverable. */
+    private fun openSpotifyTrack(id: String) {
+        val uri = Uri.Builder().scheme("https").authority("open.spotify.com")
+            .appendPath("track").appendPath(id).build()
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(requireContext(), R.string.s07_spotify_no_handler, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private suspend fun decodeSampledBitmap(photoBytes: ByteArray, maxDim: Int = 1024): Bitmap? = withContext(Dispatchers.IO) {
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -353,7 +360,10 @@ class S07CapsuleDetailFragment : Fragment() {
             val options = BitmapFactory.Options().apply {
                 this.inSampleSize = inSampleSize
             }
-            BitmapFactory.decodeByteArray(photoBytes, 0, photoBytes.size, options)
+            val sampled = BitmapFactory.decodeByteArray(photoBytes, 0, photoBytes.size, options)
+                ?: return@withContext null
+            val orientation = ExifOrientationHelper.getOrientation(photoBytes)
+            ExifOrientationHelper.applyOrientation(sampled, orientation)
         } catch (_: Exception) {
             null
         }

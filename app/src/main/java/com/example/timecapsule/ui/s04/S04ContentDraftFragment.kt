@@ -1,5 +1,12 @@
 package com.example.timecapsule.ui.s04
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.result.ActivityResultLauncher
+import com.example.timecapsule.data.media.CameraStaging
 import android.os.Bundle
 import android.os.Build
 import androidx.activity.result.PickVisualMediaRequest
@@ -15,13 +22,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import coil.load
+import com.example.timecapsule.ui.showSpotifyArtwork
 import com.example.timecapsule.MainActivity
 import com.example.timecapsule.R
 import com.example.timecapsule.databinding.FragmentS04ContentDraftBinding
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.ui.ViewModelFactory
 import com.example.timecapsule.ui.draft.CapsuleDraftViewModel
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 
@@ -56,6 +64,35 @@ class S04ContentDraftFragment : Fragment() {
         if (uri != null) viewModel.selectPhoto(photoInput, uri.toString())
     }
 
+    private var cameraLauncher: ActivityResultLauncher<Uri>? = null
+    private var viewCameraId: String? = null
+
+    /** The platform returns a Boolean; the unique registry key preserves the launch identity. */
+    private fun bindCamera(id: String): ActivityResultLauncher<Uri> {
+        unbindCamera()
+        viewCameraId = id
+        return requireActivity().activityResultRegistry.register("camera:$id", CapturePhoto()) { success ->
+            viewModel.onCameraResult(id, success, photoInput)
+            // The registry completes dispatch after this callback returns. Unregister on rebind or destruction.
+        }.also { cameraLauncher = it }
+    }
+
+    /** Explicitly grant the camera app access to only this output URI, including older handlers. */
+    private class CapturePhoto : ActivityResultContracts.TakePicture() {
+        override fun createIntent(context: Context, input: Uri): Intent =
+            super.createIntent(context, input).apply {
+                clipData = ClipData.newRawUri("photo", input)
+                addFlags(CameraStaging.FLAGS)
+            }
+    }
+
+    /** Release the callback when the Fragment's view goes away. */
+    private fun unbindCamera() {
+        cameraLauncher?.unregister()
+        cameraLauncher = null
+        viewCameraId = null
+    }
+
     /** Inflates the content form and selected-photo preview. */
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -81,6 +118,8 @@ class S04ContentDraftFragment : Fragment() {
 
         viewModel.syncSessionState(mainActivity.container.repository, mainActivity.container.recoveryCoordinator)
 
+        viewCameraId = viewModel.getPendingCameraRequest()?.requestId
+        viewModel.outstandingCameraId()?.let { bindCamera(it) }
         setupTextWatchers()
         binding.btnBack.setOnClickListener { (requireActivity() as MainActivity).navigateBack() }
         setupClickListeners()
@@ -122,22 +161,67 @@ class S04ContentDraftFragment : Fragment() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
 
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                viewModel.updateSpotifyUrl(s?.toString() ?: "")
+                if (!isSyncingText) viewModel.updateSpotifyUrl(s?.toString().orEmpty())
             }
 
             override fun afterTextChanged(s: Editable?) {}
         })
     }
 
-    /** Launches one-image selection and handles editable draft actions without publishing. */
+    /** Displays options for attaching a photo via gallery picker or taking a new photo with system camera. */
+    private fun showPhotoChoiceDialog() {
+        val state = viewModel.uiState.value
+        if (!state.editable || state.photoBusy) return
+
+        val builder = MaterialAlertDialogBuilder(requireContext())
+        builder.setTitle(R.string.s04_photo_dialog_title)
+        val options = arrayOf(
+            getString(R.string.s04_photo_option_choose),
+            getString(R.string.s04_photo_option_take)
+        )
+        builder.setItems(options) { dialog, which ->
+            when (which) {
+                0 -> launchPhotoPicker()
+                1 -> launchCamera()
+            }
+            dialog.dismiss()
+        }
+        builder.show()
+    }
+
+    private fun launchPhotoPicker() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } else {
+            documentLauncher.launch(arrayOf("image/jpeg", "image/png"))
+        }
+    }
+
+    /** Prepare in the view scope so destruction cancels an unfinished save. Launch synchronously once claimed. */
+    private fun launchCamera() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val request = viewModel.prepareCameraLaunch(requireContext()) ?: return@launch
+            if (!viewLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+                !viewModel.claimCameraLaunch(request)) {
+                viewModel.cancelCamera(request.requestId)
+                return@launch
+            }
+            try {
+                bindCamera(request.requestId).launch(request.contentUri)
+            } catch (_: ActivityNotFoundException) {
+                unbindCamera()
+                viewModel.cancelCamera(request.requestId, R.string.s04_camera_unavailable)
+            } catch (_: RuntimeException) {
+                unbindCamera()
+                viewModel.cancelCamera(request.requestId, R.string.s04_camera_launch_failure)
+            }
+        }
+    }
+
+    /** Launches choice dialog for photo acquisition and handles editable draft actions. */
     private fun setupClickListeners() {
         binding.btnAttachPhoto.setOnClickListener {
-            // Older devices use OPEN_DOCUMENT; the private copy removes future URI dependency.
-            if (Build.VERSION.SDK_INT >= 33) {
-                photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            } else {
-                documentLauncher.launch(arrayOf("image/jpeg", "image/png"))
-            }
+            showPhotoChoiceDialog()
         }
 
         binding.btnRemovePhoto.setOnClickListener {
@@ -194,23 +278,23 @@ class S04ContentDraftFragment : Fragment() {
                         (requireActivity() as MainActivity).navigateToConfirmSend()
                         return@collectLatest
                     }
-                    binding.btnAttachPhoto.isEnabled = state.editable && !state.photoBusy
+                    binding.btnAttachPhoto.isEnabled = state.editable && !state.photoBusy && !state.spotifyLookupBusy
                     binding.btnRemovePhoto.isEnabled = state.editable && !state.photoBusy
                     binding.btnDiscardDraft.isEnabled = state.editable && !state.photoBusy
-                    binding.btnContinue.isEnabled = !state.photoBusy && !state.recoveryBusy
+                    binding.btnContinue.isEnabled = !state.photoBusy && !state.recoveryBusy && !state.spotifyLookupBusy
                     binding.btnContinue.setText(if (state.recoveryBlocked)
                         R.string.publication_recover else R.string.s04_btn_continue)
                     binding.etCapsuleTitle.isEnabled = state.editable && !state.photoBusy
                     binding.etCapsuleBody.isEnabled = state.editable && !state.photoBusy
 
                     // Spotify lookup controls
-                    binding.etSpotifyUrl.isEnabled = state.editable && !state.spotifyLookupBusy
+                    binding.etSpotifyUrl.isEnabled = state.editable && !state.photoBusy && !state.spotifyLookupBusy
                     binding.btnLookupSpotify.isEnabled =
-                        state.editable && !state.spotifyLookupBusy
-                    binding.btnRemoveSpotify.isEnabled = state.editable
+                        state.editable && !state.photoBusy && !state.spotifyLookupBusy
+                    binding.btnRemoveSpotify.isEnabled = state.editable && !state.photoBusy
 
                     binding.btnLookupSpotify.text = if (state.spotifyLookupBusy) {
-                        "Looking up..."
+                        getString(R.string.s04_spotify_looking_up)
                     } else {
                         getString(R.string.s04_spotify_lookup)
                     }
@@ -221,17 +305,13 @@ class S04ContentDraftFragment : Fragment() {
                         binding.layoutSpotifyTrack.visibility = View.VISIBLE
                         binding.tvSpotifyTrackName.text = spotifyTrack.name
                         binding.tvSpotifyArtists.text = spotifyTrack.artistNames
-
-                        // Load the selected song's album artwork.
-                        binding.ivSpotifyArtwork.setImageDrawable(null)
-
-                        if (!spotifyTrack.artworkUrl.isNullOrBlank()) {
-                            binding.ivSpotifyArtwork.load(spotifyTrack.artworkUrl)
-                        }
                     } else {
                         binding.layoutSpotifyTrack.visibility = View.GONE
-                        binding.ivSpotifyArtwork.setImageDrawable(null)
+                        binding.tvSpotifyTrackName.text = ""
+                        binding.tvSpotifyArtists.text = ""
                     }
+
+                    binding.ivSpotifyArtwork.showSpotifyArtwork(spotifyTrack?.artworkUrl)
 
                     // Spotify error
                     binding.tvSpotifyError.text = state.spotifyError
@@ -275,6 +355,10 @@ class S04ContentDraftFragment : Fragment() {
 
     /** Releases view references; draft work remains owned by the activity ViewModel. */
     override fun onDestroyView() {
+        if (activity?.isChangingConfigurations != true && ::viewModel.isInitialized) {
+            viewCameraId?.let { viewModel.cancelCamera(it) }
+        }
+        unbindCamera()
         super.onDestroyView()
         _binding = null
     }

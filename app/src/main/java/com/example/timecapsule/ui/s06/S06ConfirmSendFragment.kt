@@ -10,7 +10,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import coil.load
+import com.example.timecapsule.ui.showSpotifyArtwork
 import com.example.timecapsule.MainActivity
 import com.example.timecapsule.R
 import com.example.timecapsule.domain.model.PublicationPhase
@@ -160,7 +160,7 @@ class S06ConfirmSendFragment : Fragment() {
                         (requireActivity() as MainActivity).navigateToContentDraft()
                         return@collect
                     }
-                    val busy = state.publicationBusy || state.recoveryBusy || state.photoBusy
+                    val busy = state.publicationBusy || state.recoveryBusy || state.photoBusy || state.spotifyLookupBusy
                     val sent = state.publicationPhase == PublicationPhase.SENT
                     binding.layoutSummaryCard.visibility =
                         if (state.statusOnly || sent || state.recoveryBusy || state.recoveryBlocked) View.GONE else View.VISIBLE
@@ -215,31 +215,21 @@ class S06ConfirmSendFragment : Fragment() {
                         binding.tvReviewPhotoInfo.visibility = View.GONE
                     }
 
-                    // Spotify track
-                    // Spotify track
-                    val spotifyTrack = state.spotifyTrack
+                    val spotifyTrack = state.spotifyTrack.takeIf { binding.layoutSummaryCard.visibility == View.VISIBLE }
 
                     if (spotifyTrack != null) {
                         binding.llReviewSpotifyTrack.visibility = View.VISIBLE
 
                         binding.tvReviewSpotifyTrack.text = "♫ ${spotifyTrack.name}"
                         binding.tvReviewSpotifyArtists.text = spotifyTrack.artistNames
-
-                        // Clear any previous artwork before loading the new one.
-                        binding.ivReviewSpotifyArtwork.setImageDrawable(null)
-
-                        if (!spotifyTrack.artworkUrl.isNullOrBlank()) {
-                            binding.ivReviewSpotifyArtwork.load(spotifyTrack.artworkUrl)
-                        }
                     } else {
                         binding.llReviewSpotifyTrack.visibility = View.GONE
 
                         binding.tvReviewSpotifyTrack.text = ""
                         binding.tvReviewSpotifyArtists.text = ""
-
-                        binding.ivReviewSpotifyArtwork.setImageDrawable(null)
                     }
 
+                    binding.ivReviewSpotifyArtwork.showSpotifyArtwork(spotifyTrack?.artworkUrl)
                     binding.tvReviewUnlockAt.text = reviewCondition(state)
                     binding.tvReviewLocation.visibility = View.GONE
 

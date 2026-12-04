@@ -1,6 +1,9 @@
 package com.example.timecapsule
 
 import android.content.Intent
+import com.example.timecapsule.data.media.CameraStaging
+import java.io.File
+import java.io.IOException
 import com.example.timecapsule.domain.session.SessionSnapshot
 import android.os.Bundle
 import android.view.View
@@ -171,6 +174,15 @@ class MainActivity : AppCompatActivity() {
     /** Rechecks saved outcomes on foreground return without automatically publishing again. */
     override fun onResume() {
         super.onResume()
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                CameraStaging.sweep(File(cacheDir, "camera_staging"), applicationContext)
+            } catch (_: IOException) {
+                // A later foreground entry retries. Account retirement separately requires a successful purge.
+            } catch (_: SecurityException) {
+                // A failed grant revocation must leave the file eligible for a later sweep.
+            }
+        }
         if (::container.isInitialized) resolveAccountScreen()
     }
 
