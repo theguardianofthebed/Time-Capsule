@@ -53,7 +53,9 @@ class AccountCleanupOrchestrator(
     private val noBackupDir: File,
     private val frozenPhotosDir: File? = null,
     private val cameraStagingDir: File? = null,
-    private val cameraContext: Context? = null
+    private val cameraContext: Context? = null,
+    private val clearPushReminders: (String) -> Unit = {},
+    private val beforeSdkSignOut: suspend (String) -> Unit = {}
 ) {
 
     /** Connects auth transitions to the same durable store for marking, recovery and purging. */
@@ -63,7 +65,8 @@ class AccountCleanupOrchestrator(
             onAccountCleared = ::cleanupAccount,
             isCleanupPending = ::hasPendingCleanup,
             markCleanupPending = ::markCleanupPending,
-            getPendingCleanupUid = ::getPendingCleanupUid
+            getPendingCleanupUid = ::getPendingCleanupUid,
+            beforeSdkSignOut = beforeSdkSignOut
         )
 
     companion object {
@@ -200,7 +203,15 @@ class AccountCleanupOrchestrator(
             if (firstErrorMessage == null) firstErrorMessage = "Camera staging cleanup failed: ${e.message}"
         }
 
-        // Invalidate notifications and cancel alerts
+        // A failed reminder purge keeps the durable obligation, but unlock alerts still need clearing.
+        try {
+            clearPushReminders(cleanUid)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            hasError = true
+            if (firstErrorMessage == null) firstErrorMessage = "Push reminder cleanup failed."
+        }
+
         try {
             unlockNotificationCoordinator?.invalidateAccount(cleanUid)
         } catch (e: Exception) {

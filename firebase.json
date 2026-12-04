@@ -19,5 +19,8 @@
     "ui": {
       "enabled": true
     }
-  }
+  },
+  "functions": [
+    { "source": "push", "codebase": "reminders" }
+  ]
 }
