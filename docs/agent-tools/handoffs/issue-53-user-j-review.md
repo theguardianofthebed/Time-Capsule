@@ -12,7 +12,8 @@ ARC-06, DD-14, DD-18, AC-09 and AC-12.
   no-song drafts and letters keep their existing paths.
 - The UI work guards the asynchronous lookup against a changed draft or account. It preserves
   a chosen song across screen recreation and camera saves, blocks Continue while a lookup is
-  pending, and clears stale links and artwork from the detail view.
+  pending, and clears stale links and artwork from the detail view. The Spotify input also exposes
+  a localized accessibility hint, and song labels and descriptions use string resources.
 - The backend verifies a Firebase ID token, validates a canonical Spotify track link and the
   returned metadata, and only allows a validated track in the protected document.
 
@@ -20,7 +21,7 @@ ARC-06, DD-14, DD-18, AC-09 and AC-12.
 
 - Backend — all 48 Firestore/Storage emulator tests and six Spotify handler tests passed. Functions lint passed. The exported HTTP handler returned 401 for a signed-out request and reached URL validation with a Firebase Auth emulator ID token.
 - Android — all 17 Spotify view bindings and referenced strings were checked against the XML layouts. Tests were added for stale responses, rotation/rebinding, optional sends, protected publication and offline retention.
-- The full debug APK, Android unit and lint results are being verified on JDK 25, Gradle 9.6.0 and SDK 37. The Spotify credential and two-device walkthrough remain pending.
+- Android — `:app:assembleDebug` passed. `:app:testDebugUnitTest` passed 551 tests across 50 suites with zero skips or failures. `:app:lintDebug` reported 0 errors and 170 warnings. Environment: JDK 25, Gradle 9.6.0, Android SDK 37.
 
 ## Device evidence still needed
 

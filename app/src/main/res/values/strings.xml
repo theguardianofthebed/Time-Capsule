@@ -127,7 +127,9 @@
     <string name="s07_spotify_no_handler">Install Spotify or a web browser to open this song.</string>
     <string name="s04_spotify_lookup">Find song</string>
     <string name="s04_spotify_artwork_description">Spotify album artwork</string>
-    <string name="s04_spotify_url_label">Spotify track URL</string>
+    <string name="s06_spotify_track_title">♫ %1$s</string>
+    <string name="s07_spotify_heading">A SONG TO REMEMBER</string>
+    <string name="s07_spotify_open">Open in Spotify</string>
     <string name="s04_photo_dialog_title">Attach photo</string>
     <string name="s04_photo_option_choose">Choose photo</string>
     <string name="s04_photo_option_take">Take photo</string>

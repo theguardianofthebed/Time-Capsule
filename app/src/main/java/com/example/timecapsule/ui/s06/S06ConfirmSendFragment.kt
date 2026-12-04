@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -215,12 +216,12 @@ class S06ConfirmSendFragment : Fragment() {
                         binding.tvReviewPhotoInfo.visibility = View.GONE
                     }
 
-                    val spotifyTrack = state.spotifyTrack.takeIf { binding.layoutSummaryCard.visibility == View.VISIBLE }
+                    val spotifyTrack = state.spotifyTrack.takeIf { binding.layoutSummaryCard.isVisible }
 
                     if (spotifyTrack != null) {
                         binding.llReviewSpotifyTrack.visibility = View.VISIBLE
 
-                        binding.tvReviewSpotifyTrack.text = "♫ ${spotifyTrack.name}"
+                        binding.tvReviewSpotifyTrack.text = getString(R.string.s06_spotify_track_title, spotifyTrack.name)
                         binding.tvReviewSpotifyArtists.text = spotifyTrack.artistNames
                     } else {
                         binding.llReviewSpotifyTrack.visibility = View.GONE
