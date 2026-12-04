@@ -11,6 +11,8 @@ import com.example.timecapsule.data.notification.UnlockNotificationCoordinator
 import com.example.timecapsule.data.publication.FrozenOperationJournal
 import com.example.timecapsule.domain.result.OperationResult
 import kotlinx.coroutines.CancellationException
+import com.example.timecapsule.data.media.CameraStaging
+import android.content.Context
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -50,7 +52,10 @@ class AccountCleanupOrchestrator(
     private val unlockNotificationCoordinator: UnlockNotificationCoordinator? = null,
     private val noBackupDir: File,
     private val frozenPhotosDir: File? = null,
-    private val clearPushReminders: (String) -> Unit = {}
+    private val cameraStagingDir: File? = null,
+    private val cameraContext: Context? = null,
+    private val clearPushReminders: (String) -> Unit = {},
+    private val beforeSdkSignOut: suspend (String) -> Unit = {}
 ) {
 
     /** Connects auth transitions to the same durable store for marking, recovery and purging. */
@@ -60,7 +65,8 @@ class AccountCleanupOrchestrator(
             onAccountCleared = ::cleanupAccount,
             isCleanupPending = ::hasPendingCleanup,
             markCleanupPending = ::markCleanupPending,
-            getPendingCleanupUid = ::getPendingCleanupUid
+            getPendingCleanupUid = ::getPendingCleanupUid,
+            beforeSdkSignOut = beforeSdkSignOut
         )
 
     companion object {
@@ -188,9 +194,25 @@ class AccountCleanupOrchestrator(
             if (firstErrorMessage == null) firstErrorMessage = "Frozen photo upload cleanup failed: ${e.message}"
         }
 
-        // Invalidate notifications and cancel alerts
+        // Purge camera staging files
+        try {
+            cameraStagingDir?.let { CameraStaging.sweep(it, cameraContext, cleanUid) }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            hasError = true
+            if (firstErrorMessage == null) firstErrorMessage = "Camera staging cleanup failed: ${e.message}"
+        }
+
+        // A failed reminder purge keeps the durable obligation, but unlock alerts still need clearing.
         try {
             clearPushReminders(cleanUid)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            hasError = true
+            if (firstErrorMessage == null) firstErrorMessage = "Push reminder cleanup failed."
+        }
+
+        try {
             unlockNotificationCoordinator?.invalidateAccount(cleanUid)
         } catch (e: Exception) {
             if (e is CancellationException) throw e

@@ -1,5 +1,4 @@
 {
-  "functions": { "source": "push" },
   "firestore": {
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
@@ -20,5 +19,8 @@
     "ui": {
       "enabled": true
     }
-  }
+  },
+  "functions": [
+    { "source": "push", "codebase": "reminders" }
+  ]
 }

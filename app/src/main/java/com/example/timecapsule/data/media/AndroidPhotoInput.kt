@@ -60,6 +60,9 @@ class AndroidPhotoInput(context: Context) : PhotoDraftStorage {
         BitmapFactory.decodeFile(file.path, bounds)
         var sample = 1
         while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) sample *= 2
-        BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+        val sampled = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: return@withContext null
+        val orientation = ExifOrientationHelper.getOrientation(file)
+        ExifOrientationHelper.applyOrientation(sampled, orientation)
     }
 }

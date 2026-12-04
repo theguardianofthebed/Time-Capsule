@@ -1,19 +1,29 @@
 # TIME reminder device verification
 
-Use an approved test project with Auth, Firestore, Storage and FCM configured for
-the Android package. Keep its Android configuration in `app/src/debug/google-services.json`.
-Build with `bash ./gradlew -PenableCloudPush=true :app:assembleDebug`.
-This opt-in build uses the configured cloud services. The usual Debug build uses local emulators.
+Use the Firebase test project approved by the team for this device run. Put its Android
+configuration in `app/src/debug/google-services.json`. Supply the approved project ID
+independently when building. The build checks the file and the app checks the active Firebase
+project before using cloud services. Ordinary debug builds continue to use the emulators.
+An explicitly enabled release build applies the same identity check to its own configuration.
 
-Deploy the Firestore rules, index and the scheduled function together to the approved project.
-Check project permissions and Cloud Scheduler billing before deployment. The function uses
-Firebase Admin's runtime identity. Keep server credentials out of the app.
+```sh
+bash ./gradlew -PenableCloudPush=true -PapprovedPushTestProjectId=TEAM_TEST_PROJECT_ID :app:assembleDebug
+```
 
-On a test phone, sign in, allow notifications, and leave the app in the background.
-Publish a TIME capsule with a near-future due time. Verify generic alert display, ordinary
-authenticated app entry on tap, duplicate suppression, and cancellation on logout.
-Check Android 13 permission denial and account switching where possible.
+The `reminders` Functions codebase uses the Admin runtime identity. Its due-time query
+requires the checked-in Firestore index. The `pushDeliveryReceipts.expiresAt` TTL policy
+removes expired send receipts asynchronously. Confirm the target project, permissions,
+index readiness and test budget before a cloud run.
 
-The local binding rotates on process recreation. Delivery to a cold process may be dropped
-until the user opens the app and registration is refreshed. The server skips registrations
-that have not refreshed for 24 hours. A delivery acceptance record does not prove device display.
+Use two test accounts and a TIME capsule due a few minutes ahead. Record Android version,
+notification permission, app state, server send acceptance, device receive/display, and
+tap behavior separately. Repeat in foreground, background, and after normal process
+recreation. For the latter, background the app and use `adb shell am kill com.example.timecapsule`.
+A force-stop changes Android delivery behavior and is a separate scenario.
+
+Check that a tap opens the ordinary authenticated entry, a duplicate produces one alert,
+and permission denial leaves access unchanged. Test offline sign-out, reconnect, switch to
+the other account, and sign back in to the original UID. Earlier bindings must no longer
+display. Registration can outlive a day without reopening the app. Each event expires 24
+hours after its due time, and a permanently invalid token is retired. Accepted, displayed,
+and opened are separate observations.

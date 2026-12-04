@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 const identifier = /^[A-Za-z0-9_-]{1,256}$/;
-const reminderLifetimeMs = 24 * 60 * 60 * 1000;
+export const reminderLifetimeMs = 24 * 60 * 60 * 1000;
 
 /**
  * Builds a data-only event from committed server metadata and an authenticated registration.

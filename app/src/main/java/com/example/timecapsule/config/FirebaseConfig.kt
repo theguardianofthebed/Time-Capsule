@@ -44,6 +44,13 @@ object FirebaseConfig {
         }
     }
 
+    /** Checks the active default app before a reminder build can open any cloud service. */
+    fun isApprovedPushProject(expectedProjectId: String): Boolean = try {
+        expectedProjectId.isNotEmpty() && FirebaseApp.getInstance().options.projectId == expectedProjectId
+    } catch (_: IllegalStateException) {
+        false
+    }
+
     /**
      * Safely obtains and configures the singleton [FirebaseFirestore] instance with memory-only cache settings (NFR-01, ARC-06).
      * Returns null if Firebase is not initialized or unavailable in the current context/environment.

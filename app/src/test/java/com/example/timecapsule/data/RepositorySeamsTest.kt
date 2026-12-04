@@ -1,5 +1,6 @@
 package com.example.timecapsule.data
 
+import com.example.timecapsule.TimeCapsuleApplication
 import com.example.timecapsule.data.adapter.AuthAdapter
 import com.example.timecapsule.data.adapter.FirestoreAdapter
 import com.example.timecapsule.data.adapter.LocalRetentionAdapter
@@ -16,6 +17,7 @@ import com.example.timecapsule.domain.model.CapsuleLock
 import com.example.timecapsule.domain.model.ForegroundLocationSample
 import com.example.timecapsule.domain.model.LocationSampleResult
 import com.example.timecapsule.domain.model.LocationSampleStatus
+import com.example.timecapsule.domain.model.LocationTarget
 import com.example.timecapsule.domain.model.LockMode
 import com.example.timecapsule.domain.model.ProtectedCapsuleContent
 import com.example.timecapsule.domain.model.RecipientProfile
@@ -23,6 +25,8 @@ import com.example.timecapsule.domain.model.SendStatus
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.domain.session.SessionSnapshot
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -147,7 +151,17 @@ class FakeLocalRetentionAdapter : LocalRetentionAdapter {
         verifiedUnlockedAt: Instant,
         text: String?,
         photoBytes: ByteArray?,
-        photoFormat: OriginalPhotoFormat?
+        photoFormat: OriginalPhotoFormat?,
+        title: String?,
+        lockMode: LockMode?,
+        senderUid: String?,
+        recipientUid: String?,
+        senderDisplayName: String?,
+        recipientDisplayName: String?,
+        createdAt: Instant?,
+        unlockAt: Instant?,
+        creationZone: String?,
+        location: LocationTarget?
     ): OperationResult<Unit> {
         val uid = targetSession.uid ?: ""
         val key = "$uid:$capsuleId"
@@ -209,6 +223,16 @@ class RepositorySeamsTest {
         repository = repository,
         accountSessionManager = accountSessionManager
     )
+
+    /** An unavailable messaging SDK must leave the same core container available to activities. */
+    @Test fun pushStartupFailurePreservesCoreContainer() {
+        val app = TimeCapsuleApplication()
+        app.installContainer(container) { throw IllegalStateException("Messaging unavailable") }
+
+        assertNull(app.pushReminders)
+        assertSame(container, app.container)
+        assertTrue(app.initializeFirebaseAndContainer())
+    }
 
     @Test
     fun unauthenticatedOperationsReturnDenied() = runBlocking {

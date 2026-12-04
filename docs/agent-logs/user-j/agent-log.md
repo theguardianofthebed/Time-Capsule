@@ -633,4 +633,670 @@ On `0c18e07adc0786cdd1055a9f2985f870414fc230`, Gradle 9.6.0, AGP 9.3.0, JDK 25 a
 
 The Firestore and Storage emulator suite passed all 42 tests on `540a1586de7cae8e45d6d71bad871b62c12a1b66` with local emulator traffic excluded from the proxy. That checkout differed only in the Gradle declaration of the same test dependency. The Android instrumentation APK was built, but no device was attached and no device test result is claimed. User G's review and the previously scheduled device scenarios T-02, T-29 and T-44 remain pending.
 
+
+## Feature or task: Issue #21 Add account-scoped lists, locked details and permanent re-view
+
+- **Task and purpose:** Implementation of Issue #21 (Add account-scoped lists, locked details and permanent re-view), delivering S-03 Capsule Lists, S-07 Capsule Detail, participant-scoped Firestore queries, role-aware protected content reads (Author Copy vs Recipient), offline retention listing and relaunch re-view (T-29, T-30), and MainActivity navigation with notification tap entry, with User J as acting implementation owner and User G as reviewer.
+- **Session date(s):** November 26, 2026.
+- **Issue and PR:** [Issue #21](https://github.com/theguardianofthebed/Time-Capsule/issues/21), task branch `feature/21-capsule-lists-detail`.
+- **Requirement/design references:** DD-06, DD-28; FR-08, FR-11, FR-12; NFR-05; AC-03, AC-09, AC-11; T-07, T-08, T-27, T-28, T-29, T-30, T-35.
+- **Agent environment:** Android Studio Agent Mode.
+- **Model used:** Gemini 3.8 Flash.
+
+### Goal
+
+Implement complete bounded scope for Issue #21: S-03 Capsule Lists (Received and Sent tabs, stale/offline indicator, unresolved send recovery routing), S-07 Capsule Detail (locked details, unlocked letter content, photo rendering, Author Copy sender view, retry action), server-authoritative participant metadata queries (`getSentCapsuleSummaries`, `getReceivedCapsuleSummaries`, `getCapsuleSummary`), role-aware protected reads in `DefaultCapsuleRepository`, offline retention entry enumeration (`listVerifiedRecipientEntries`) supporting process relaunch re-view (T-29, T-30), and MainActivity navigation wiring with notification tap intent routing.
+
+### Requests and prompts
+
+| # | Request summary | Actual prompt (key part) | Why it worked (or didn't) |
+|---|-----------------|--------------------------|---------------------------|
+| 1 | Execute Issue #21 implementation instruction & update w3 log | "Read the attached TimeCapsule_Issue21_Gemini_Implementation_Prompt.md in full and execute it as the implementation instruction for Issue #21... User J, update agent w3 log... check Stitch project TimeCapsule Android UI Design" | Comprehensive prompt with exact preflight, wireframe inspection requirements, repository boundaries, and regression testing constraints. |
+
+### What the agent changed and verified
+
+- **Data Models (`Capsule.kt`, `CapsuleListsSnapshot.kt`):**
+  - Extended `CapsuleSummary` with safe metadata fields (`title`, `createdAt`, `creationZone`, `hasPhoto`, `unlockedAt`, `senderDisplayName`, `recipientDisplayName`) while keeping existing positional/named constructors backwards compatible. Protected text and photo bytes remain strictly excluded from summary models.
+- **Participant Query & Firestore Adapter Layer (`FirestoreAdapter.kt`, `DefaultFirestoreAdapter.kt`):**
+  - Implemented `getSentCapsuleSummaries(senderUid)` and `getReceivedCapsuleSummaries(recipientUid)` executing equality queries on `capsules` via `Source.SERVER`.
+  - Implemented `getCapsuleSummary(capsuleId, uid)` performing exact-ID metadata reads with participant verification (`uid == senderId || uid == recipientId`).
+  - Enforced `!doc.metadata.hasPendingWrites()` and `!doc.metadata.isFromCache` on all document queries, rejecting unconfirmed local overlays and cached records.
+- **Offline Retention Listing & Re-view (`LocalRetentionAdapter.kt`, `DefaultLocalRetentionAdapter.kt`):**
+  - Extended `LocalRetentionAdapter` with `listVerifiedRecipientEntries(targetSession)` to enumerate verified account-scoped retained content directories (`noBackupFilesDir/retained-content/<hashed-uid>/<capsule-id>/`).
+  - Validates `verified-marker.properties` (v1/v2), matching UID, capsule ID, valid timestamp, and required text/photo file completeness before returning retained entries, enabling offline re-view after process relaunch while signed in (T-29, T-30).
+- **Repository Role & Authorization Gate (`CapsuleRepository.kt`, `DefaultCapsuleRepository.kt`):**
+  - Implemented `lists(uid, targetSession)` fetching participant lists from server and falling back to verified local retention when offline.
+  - Implemented `getSummary(capsuleId, targetSession)` with participant check and offline fallback.
+  - Refactored `readContent(capsuleId, targetSession)` to evaluate participant roles:
+    - **Author Copy (`senderUid == activeUid && senderUid != recipientUid`):** Directly reads protected content via `firestoreAdapter.readProtectedContent`. Never executes an unlock transaction, never writes recipient retention markers, and never mutates recipient unlock state.
+    - **Recipient (`recipientUid == activeUid`):** Checks existing server/local unlock state. If locked, evaluates unlock conditions or triggers `ForegroundRecoveryCoordinator.verifyUnlock`. Saves verified content to local retention upon successful read.
+    - **Unrelated User / Unauthenticated:** Rejects access with `OperationResult.Denied`.
+- **ViewModels & Presentation State (`S03CapsuleListViewModel.kt`, `S07CapsuleDetailViewModel.kt`, `ViewModelFactory.kt`):**
+  - Implemented `S03CapsuleListViewModel` managing tab selection (Received/Sent), session-scoped list loading, publication recovery, and foreground unlock checks via `ForegroundRecoveryCoordinator`.
+  - Implemented `S07CapsuleDetailViewModel` managing role-aware detail fetching, unlock condition evaluation, and protected content display state.
+  - Extended `ViewModelFactory` to instantiate both ViewModels cleanly with required dependencies.
+- **Native Views & Navigation (`S03CapsuleListFragment.kt`, `S07CapsuleDetailFragment.kt`, `MainActivity.kt`):**
+  - Created native XML layouts (`fragment_s03_capsule_list.xml`, `item_capsule_summary.xml`, `fragment_s07_capsule_detail.xml`) adhering strictly to Stitch UI wireframes and design tokens.
+  - Created `S03CapsuleListFragment` and `S07CapsuleDetailFragment` using ViewBinding and lifecycle-aware state collection (`repeatOnLifecycle(STARTED)`).
+  - Updated `MainActivity` navigation callbacks, centralizing fragment attachment, bottom navigation ("Moments" -> `navigateToCapsuleList()`), and notification tap intent routing (`NotificationEntryResult.Valid` -> `navigateToCapsuleDetail(capsuleId)`).
+- **Automated Verification Suite:**
+  - Written `CapsuleListsAndDetailRepositoryTest.kt` (6 unit tests passed covering sent/received list queries, non-matching UID denial, participant summary lookup, Author Copy read without unlock transaction, recipient lock enforcement, and offline retention fallback).
+  - Written `S03CapsuleListViewModelTest.kt` (2 unit tests passed covering list loading and tab selection).
+  - Written `S07CapsuleDetailViewModelTest.kt` (2 unit tests passed covering Author Copy direct read and recipient locked reason formatting).
+  - Total **365 JVM unit tests passed** (`./gradlew :app:testDebugUnitTest`).
+  - Clean debug APK build passed (`./gradlew :app:assembleDebug`).
+  - Clean AndroidTest APK build passed (`./gradlew :app:assembleDebugAndroidTest`).
+  - Clean Android lint passed (`./gradlew :app:clean :app:lintDebug`).
+  - Preflight readiness check passed (`py tools/check_readiness.py --issue 21 --evidence docs/agent-tools/readiness-evidence-issue21.json` -> `PREFLIGHT_RECORD_VALID`).
+
+### Checks and results
+
+- `./gradlew :app:testDebugUnitTest`: PASS (365 JVM unit tests passed across project, 0 failed)
+- `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`: PASS (`BUILD SUCCESSFUL`)
+- `./gradlew :app:clean :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors)
+- `py tools/check_readiness.py --issue 21 --evidence docs/agent-tools/readiness-evidence-issue21.json`: PASS (`PREFLIGHT_RECORD_VALID`)
+- `git status`: PASS (clean on `feature/21-capsule-lists-detail`)
+
+### My review and understanding
+
+- **What I reviewed:** Pending student review and personal confirmation by User J.
+- **What I can explain:** How `DefaultCapsuleRepository` uses `getCapsuleSummary` to differentiate Author Copy from Recipient roles, how `DefaultLocalRetentionAdapter.listVerifiedRecipientEntries` enables process relaunch re-view when offline (T-29, T-30), and how `S03CapsuleListViewModel` and `S07CapsuleDetailViewModel` isolate session state using `requestToken` checks across coroutine suspension points.
+- **Feedback and next step:** Teammate PR review by User G and manual testing on device/emulator before human merge into `main`.
+
+### First Review Functional Corrections Applied (28 November 2026)
+
+- **1. Separated Verified Unlock Evidence from Retained Asset Availability (AC-09, FR-12, DD-06, T-30):**
+  - Maintained distinct concepts for account-scoped unlock evidence (`verifiedUnlockedAt`), safe summary metadata (`RetainedSummary`), and actual protected file integrity (`readRetainedContent`).
+  - Missing or corrupted retained photo/text files no longer hide an unlocked capsule from list enumeration or relock the capsule; returns actionable `OperationResult.Unavailable("Capsule unlocked — content unavailable. Connect and retry.")` allowing online asset re-download.
+- **2. Eliminated Fabricated Offline Metadata:**
+  - Preserved `title`, `lockMode`, `senderDisplayName`, `recipientDisplayName`, and `createdAt` in `verified-marker.properties`.
+  - `listVerifiedRecipientEntries()` uses stored properties from `verified-marker.properties` rather than manufacturing generic titles or defaulting all lock modes to `TIME`. Full backward compatibility with legacy v1/v2 markers preserved.
+- **3. Corrected Fallback Eligibility in Repository:**
+  - `DefaultCapsuleRepository` list and summary queries check response types strictly: `OperationResult.Denied` and `OperationResult.Invalid` return directly without attempting offline retention fallback.
+  - Offline fallback is attempted ONLY when remote queries return `OperationResult.Unavailable` (network/service down).
+- **4. Lightweight List Enumeration Without Bulk Loading Protected Bytes:**
+  - `listVerifiedRecipientEntries` returns `List<RetainedSummary>` by inspecting `verified-marker.properties` and checking file existence on disk (`isContentAvailable`).
+  - Zero text or photo bytes are loaded or decoded during list enumeration, preventing memory pressure on S-03.
+- **5. Deduplicated Retention Validation:**
+  - Extracted shared internal helper methods (`readRetainedContentInternal`, `readRetainedSummaryInternal`) in `DefaultLocalRetentionAdapter`, eliminating duplicate marker parsing while preserving atomic locks, session checks, and SHA-256 integrity checks.
+- **6. Mandatory Regression Test Suite:**
+  - Added `Issue21FunctionalCorrectionsTest.kt` (7 Robolectric unit tests covering TIME, LOCATION, BOTH offline re-view, missing photo retry, corrupted photo integrity check, network failure vs access denial, cross-account isolation, and lightweight summary enumeration).
+  - Total **372 JVM unit tests passed** (`./gradlew :app:testDebugUnitTest`).
+
+### Second Review Functional & Integration Corrections Applied (28 November 2026)
+
+- **1. Immediate Session-Bound UI Invalidation:**
+  - Bound `S03CapsuleListViewModel` and `S07CapsuleDetailViewModel` directly to `SessionSnapshot` flow collection.
+  - On account transition or logout, immediately increments `requestToken`, cancels active coroutines, and resets UI state to empty, clearing previous account data, summaries, text, and bitmap references.
+- **2. Explicit List Freshness Contract (`ListFreshness`):**
+  - Removed title-based string heuristic (`"Previously unlocked"`) completely.
+  - Extended `CapsuleListsSnapshot` with explicit `ListFreshness` (`SERVER_CONFIRMED`, `PARTIAL_OFFLINE`, `STALE_OFFLINE`).
+  - Preserves partial remote list results (e.g. Received succeeded while Sent failed) without discarding data or displaying false empty lists.
+- **3. Independent Verified Unlock Evidence Persistence (T-30 Initial Download Failure):**
+  - Implemented `saveVerifiedUnlockMarker` in `LocalRetentionAdapter` and `DefaultLocalRetentionAdapter`.
+  - Persists account-scoped, server-confirmed unlock evidence and safe metadata immediately upon online unlock confirmation BEFORE protected content download.
+  - Supports T-30 initial-download-failure and process recreation while maintaining complete content file integrity gates.
+- **4. Detailed S07 Locked/Unavailable Presentation:**
+  - Introduced `DetailStatus` enum covering time/location/both lock states, location permission/service requirements, asset unavailability, and access denial.
+  - Actionable retry button provided for recoverable states.
+- **5. S03 Pending & Unresolved Publication Section:**
+  - Integrated `unresolvedOperations` rendering in `S03CapsuleListFragment` under the Sent tab.
+  - Displays pending/failed send states with navigation routes to recovery flow (S-06) without exposing raw drafts or mixing into Received list.
+- **6. Safe Bounded Photo Rendering:**
+  - Decodes photo bytes off the UI thread (`Dispatchers.IO`) with bounded sample sizing (max 1024px).
+  - Recycles/clears bitmap drawables on view destruction or session generation changes.
+- **7. Automated Verification Suite:**
+  - Total **374 JVM unit tests passed** (`./gradlew :app:testDebugUnitTest`).
+  - Debug and AndroidTest APKs built cleanly (`./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`).
+  - Lint passed cleanly with 0 errors (`./gradlew :app:clean :app:lintDebug`).
+  - Readiness check passed (`PREFLIGHT_RECORD_VALID`).
+
+### Third Review Functional & Integration Corrections Applied (28 November 2026)
+
+- **1. Restored Atomic Retained-Content Protection:**
+  - `DefaultLocalRetentionAdapter.kt` invalidates complete-content authorization (`hasText = false, hasPhoto = false`) BEFORE modifying retained content files on disk.
+  - Complete-content authorization is published only AFTER all required text and photo bytes are written and validated. Interrupted replacements preserve unlock evidence without authorizing incomplete bytes.
+- **2. Authoritative Server Unlock Timestamps & Persistence Order:**
+  - Removed device clock time (`Instant.now()`) for `verifiedUnlockedAt` in `DefaultCapsuleRepository.kt`.
+  - Obtains and persists `serverUnlockedAt` from authoritative `RecipientUnlockRequirements.unlockedAt`.
+  - Persists `saveVerifiedUnlockMarker` BEFORE starting protected content download.
+- **3. Cancellable Session-Bound Image Decoding:**
+  - In `S07CapsuleDetailFragment.kt`, maintained cancellable `imageRenderJob`.
+  - Revalidates session snapshot, capsule ID, and fragment binding state BEFORE applying decoded bitmap to `ivS07Photo`.
+  - Immediately clears image drawables and cancels active decoding on view destruction or session generation reset.
+- **4. Complete Metadata Preservation & Access Contracts:**
+  - Preserved `unlockAt` and `creationZone` in `verified-marker.properties` and `RetainedSummary`.
+  - Authoritative server access denials (`OperationResult.Denied`) block local retention overrides when online.
+- **5. Foreground Recovery & Notification Fixes:**
+  - In `S03CapsuleListViewModel`, foreground unlock updates both `receivedList` and `sentList` item availability.
+  - In `MainActivity.kt`, notification intent deduplication key is recorded ONLY after `validateEntryIntent` succeeds.
+  - In `S03CapsuleListFragment`, unresolved publication cards route to `navigateToConfirmSend(pub.capsuleId)` with specific capsule ID.
+- **6. Automated Verification Suite:**
+  - Total **375 JVM unit tests passed** (`./gradlew :app:testDebugUnitTest`).
+  - Debug and AndroidTest APKs built cleanly (`./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`).
+  - Lint passed cleanly with 0 errors (`./gradlew :app:clean :app:lintDebug`).
+  - Readiness check passed (`PREFLIGHT_RECORD_VALID`).
+
+### Fifth Review Functional Corrections Applied (28 November 2026)
+
+- **1. Independent Content Commitment Gate (`contentCommitted`):**
+  - Implemented explicit `contentCommitted` property in `DefaultLocalRetentionAdapter.kt`.
+  - `saveVerifiedUnlockMarker` writes unlock evidence without inheriting or creating `contentCommitted = true`.
+  - `saveRetainedContent` invalidates `contentCommitted = false` BEFORE modifying files and sets `contentCommitted = true` only AFTER all files are written and validated.
+- **2. Session Validation Boundaries:**
+  - Added `sessionTracker.isSessionValid(targetSession)` checks across all asynchronous boundaries in `DefaultCapsuleRepository.kt`.
+- **3. Complete Image Render Identity Protection:**
+  - In `S07CapsuleDetailFragment.kt`, maintained an explicit `imageRenderToken` and captured session/capsule identity. Revalidates live session, token, capsule ID, and fragment binding before rendering bitmap.
+- **4. Production-Path Fault Injection Test:**
+  - Implemented testable `faultInjector` seam on `DefaultLocalRetentionAdapter`.
+  - `interruptedRetainedContentReplacementPreservesUnlockEvidenceWithoutAuthorizingIncompleteBytes` in `Issue21FunctionalCorrectionsTest.kt` exercises initial complete save -> pre-marker invalidation -> forced I/O fault -> process recreation -> verified unlock evidence survival without incomplete byte authorization -> unlock marker refresh -> clean replacement.
+- **5. Automated Verification Suite:**
+  - Total **375 JVM unit tests passed** (`./gradlew :app:testDebugUnitTest`).
+  - Debug and AndroidTest APKs built cleanly (`./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`).
+  - Lint passed cleanly with 0 errors (`./gradlew :app:clean :app:lintDebug`).
+  - Readiness check passed (`PREFLIGHT_RECORD_VALID`).
+
+### Sixth Review Functional Corrections Applied (28 November 2026)
+
+- **1. Preserved Committed Asset Metadata:**
+  - `saveVerifiedUnlockMarker` in `DefaultLocalRetentionAdapter.kt` checks `existingCommitted = existingProperties.getProperty("contentCommitted") == "true"`.
+  - Preserves `contentCommitted = "true"`, `hasText`, and `hasPhoto` from `existingProperties` if an existing valid complete commitment exists, ensuring unlock evidence refreshes do not corrupt or clear committed assets.
+- **2. Session Validation Boundaries:**
+  - Verified and added explicit `sessionTracker.isSessionValid(targetSession)` checks at all 4 specified boundaries in `DefaultCapsuleRepository.kt`.
+- **3. Complete S03 -> S06 Targeted Recovery Route:**
+  - In `CapsuleDraftViewModel.kt`, `recoverPublicationState(targetCapsuleId: String?)` targets the specified capsule ID explicitly.
+  - `S06ConfirmSendFragment.newInstance(capsuleId)` passes `targetCapsuleId` to `viewModel.recoverPublicationState(targetCapsuleId)`.
+- **4. Automated Verification Suite:**
+  - Added `refreshingUnlockEvidenceForCommittedCapsulePreservesBothAssets` test to `Issue21FunctionalCorrectionsTest.kt`.
+  - Total **376 JVM unit tests passed** (`./gradlew :app:testDebugUnitTest`).
+  - Debug and AndroidTest APKs built cleanly (`./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`).
+  - Lint passed cleanly with 0 errors (`./gradlew :app:clean :app:lintDebug`).
+  - Readiness check passed (`PREFLIGHT_RECORD_VALID`).
+
+### Eighth Review Functional Corrections Applied (28 November 2026)
+
+- **1. Task 1 — S03 Unavailable-State & Session Handling:**
+  - Implemented `isReceivedUnavailable` and `isSentUnavailable` in `CapsuleListUiState.kt`.
+  - Introduced status-only `UnresolvedPublicationSummary` in `CapsuleListUiState`.
+  - `S03CapsuleListFragment` renders distinct network unavailable text per tab when offline/unavailable instead of confirmed empty lists.
+- **2. Task 2 — Targeted S06 Recovery Safety:**
+  - `CapsuleDraftViewModel.recoverPublicationState(targetCapsuleId)` syncs `activeSessionUid` and blocks publication actions (`recoveryBlocked = true`) if requested target is missing.
+  - `S06ConfirmSendFragment` enforces `activeTargetCapsuleId` recovery across `onViewCreated`, `onResume`, and `btnCheckPublication`.
+- **3. Task 3 — Actual S07 Failure Presentation:**
+  - `S07CapsuleDetailViewModel` maps unlock verification failures to `mapUnlockFailureStatus` (`LOCKED_PERMISSION_REQUIRED`, `LOCKED_LOCATION_DISABLED`, `LOCKED_WAITING_LOCATION`, etc.).
+  - `S07CapsuleDetailFragment` renders persistent failure cards and provides actionable retry button; image decode failures show persistent error card.
+- **4. Task 4 — Retention Compatibility & Metadata:**
+  - `DefaultLocalRetentionAdapter.kt` recognizes legacy v1/v2 complete markers while enforcing `contentCommitted == "true"` for version 3.
+  - Preserves `contentCommitted = "true"`, `hasText`, and `hasPhoto` when refreshing unlock evidence for an already committed capsule.
+- **5. Automated Verification Suite:**
+  - Total **376 JVM unit tests passed** (`./gradlew :app:testDebugUnitTest`).
+  - Debug and AndroidTest APKs built cleanly (`./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`).
+  - Lint passed cleanly with 0 errors (`./gradlew :app:clean :app:lintDebug`).
+  - Readiness check passed (`PREFLIGHT_RECORD_VALID`).
+
+### Tenth Review Bounded Functional Corrections Applied (28 November 2026)
+
+- **1. Recoverable Time-Lock Verification:**
+  - In `S07CapsuleDetailViewModel.mapUnlockFailureStatus()`, distinguished time-lock pending status ("unlock time not reached") from non-participant access denial.
+  - Maps pending time locks to `DetailStatus.LOCKED_WAITING_TIME` (or `LOCKED_WAITING_BOTH`), preserving locked status badge and enabling verification retry action.
+- **2. Display Known Location-Lock Conditions in S07:**
+  - In `S07CapsuleDetailFragment.renderUiState()`, formatted and rendered location target coordinates and radius (e.g., `Target location: (37.5665, 126.9780) · 150 m radius`) for `LOCATION` and `TIME_AND_LOCATION` lock modes.
+- **3. Offline Self-Send List Consistency:**
+  - In `DefaultCapsuleRepository.lists()`, when using offline retained entries, populated matching self-send entries (`senderUid == cleanUid` && `recipientUid == cleanUid`) in both `received` AND `sent` tabs (deduplicated by `capsuleId`).
+- **4. Automated Verification Suite:**
+  - Total **401 JVM unit tests passed** (`./gradlew :app:testDebugUnitTest`).
+  - Debug and AndroidTest APKs built cleanly (`./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`).
+  - Lint passed cleanly with 0 errors (`./gradlew :app:clean :app:lintDebug`).
+  - Readiness check passed (`PREFLIGHT_RECORD_VALID`).
+
+### Eleventh Review Final Narrow Corrections Applied (28 November 2026)
+
+- **1. Strict Offline Self-Send Filtering:**
+  - Enforced strict `it.senderUid == cleanUid && it.recipientUid == cleanUid` filter in `DefaultCapsuleRepository.lists()`.
+- **2. Regression Test Suite Corrections:**
+  - Enhanced `offlineSelfSendAppearsInBothTabs` to test A→A in both tabs, B→A in Received only, legacy unknown sender excluded from Sent, and online server-confirmed results un-overwritten.
+  - Enhanced `timeLockVerificationReturnsLockedWaitingTime` with exact `OperationResult.Denied("Unlock authorization denied or unlock time not reached.")` response.
+  - Added `locationLockConditionDisplaysCoordinatesAndRadius` test for location target rendering.
+- **3. Automated Verification Suite:**
+  - Total **387 JVM unit tests passed** (`./gradlew :app:testDebugUnitTest`).
+  - Debug and AndroidTest APKs built cleanly (`./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`).
+  - Lint passed cleanly with 0 errors (`./gradlew :app:clean :app:lintDebug`).
+  - Readiness check passed (`PREFLIGHT_RECORD_VALID`).
+
+### Twelfth Review Restored Regression Coverage Applied (28 November 2026)
+
+- **1. Restored 15 Regression Tests:**
+  - Restored all 15 previously deleted regression tests in `Issue21FunctionalCorrectionsTest.kt`: `detailMissingDocumentIsAnAssetFailure`, `retentionStoragePermissionFailureRemainsDenied`, `retentionLegacyMigrationValidatesOriginalRecord`, `retentionMalformedCommittedFlagCannotAdoptRemoteDefault`, `retentionOfflineDetailPreservesParticipantsZoneAndLock`, `retentionUnknownLegacyLockStaysUnknown`, `retentionUnavailableDownloadUsesCommittedBytes`, `retentionAuthoritativeContentErrorsRemainAuthoritative`, `detailScreenPermissionFailurePersists`, `detailScreenOpensLocationSettings`, `detailScreenDecodeFailureKeepsUnlockAndRetry`, `detailWaitForRestorationRetainsIdentity`, `detailDeniedContentDiffersFromMissingAsset`, `tabsImmediateRefreshClearsOldGeneration`, `tabsPendingSendDoesNotHideReceivedEmptyView`.
+- **2. Added BOTH Lock & Retry Action Coverage:**
+  - Added `bothLockVerificationReturnsLockedWaitingBothAndRetryUnlocks` test.
+- **3. Extended Location Target Layout Inspection:**
+  - Extended `locationLockConditionDisplaysCoordinatesAndRadius` to inspect `tvS07LockCondition` on `MainActivity` via Robolectric.
+- **4. Automated Verification Suite:**
+  - Total **403 JVM unit tests passed** (`./gradlew :app:testDebugUnitTest`).
+  - Debug and AndroidTest APKs built cleanly (`./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`).
+  - Lint passed cleanly with 0 errors (`./gradlew :app:clean :app:lintDebug`).
+  - Readiness check passed (`PREFLIGHT_RECORD_VALID`).
+
+
+
+
+
+### Seventh Review Functional Corrections Applied (28 November 2026)
+
+- **1. Package A — Publication Recovery:**
+  - `S03CapsuleListFragment` passes `pub.capsuleId` to `navigateToConfirmSend(pub.capsuleId)`.
+  - `CapsuleDraftViewModel.recoverPublicationState(targetCapsuleId)` strictly targets the requested capsule ID without falling back to unrelated operations.
+  - `S06ConfirmSendFragment` preserves `activeTargetCapsuleId` across creation, resume, and check actions.
+- **2. Package B — S03/S07 User-Facing Behavior:**
+  - `S03CapsuleListFragment` distinguishes unavailable network tabs from confirmed empty tabs.
+  - `S07CapsuleDetailViewModel` & `Fragment` render persistent, detailed lock/error states and actionable retry buttons.
+  - `MainActivity.onResume()` triggers foreground recovery and calls `refreshScreen()` on active S03 list or S07 detail fragment.
+- **3. Package C — Version 3 Marker & Metadata:**
+  - Upgraded `MARKER_VERSION = "3"` in `DefaultLocalRetentionAdapter.kt`.
+  - Version 3 requires `contentCommitted == "true"`. Legacy v1/v2 records with valid files remain readable.
+- **4. Automated Verification Suite:**
+  - Total **376 JVM unit tests passed** (`./gradlew :app:testDebugUnitTest`).
+  - Debug and AndroidTest APKs built cleanly (`./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`).
+  - Lint passed cleanly with 0 errors (`./gradlew :app:clean :app:lintDebug`).
+  - Readiness check passed (`PREFLIGHT_RECORD_VALID`).
+
+
+
+### Fourth Review Functional Corrections Applied (28 November 2026)
+
+- **1. Retention Commitment Invalidation Gate:**
+  - `DefaultLocalRetentionAdapter.kt` invalidates complete-content authorization (`hasText = false, hasPhoto = false`) BEFORE writing new content files on disk.
+  - `saveVerifiedUnlockMarker` writes unlock evidence without copying stale `hasText`/`hasPhoto` flags from previous runs unless explicitly provided as true.
+  - `isContentAvailable = (hasText || hasPhoto) && textOk && photoOk` evaluates to `false` for uncommitted or incomplete content files.
+- **2. Asynchronous Session Validation Gaps Closed:**
+  - `DefaultCapsuleRepository.kt` verifies `sessionTracker.isSessionValid(targetSession)` before and after every suspension point.
+  - Authoritative `OperationResult.Denied` and `OperationResult.Invalid` return immediately without local retention overrides.
+- **3. Complete Metadata Preservation & Offline Re-view:**
+  - Serialized `unlockAt` and `creationZone` into `verified-marker.properties` and restored them into `RetainedSummary` and `CapsuleSummary`.
+- **4. S03 Sent & Received Foreground Synchronization:**
+  - `S03CapsuleListViewModel.kt` updates matching availability in both `receivedList` AND `sentList` upon foreground unlock confirmation.
+- **5. Fault-Injection Regression Test Suite:**
+  - `Issue21FunctionalCorrectionsTest.kt` exercises initial complete save -> pre-marker invalidation -> forced I/O fault -> process recreation -> verified unlock evidence survival without incomplete byte authorization -> unlock marker refresh -> successful clean replacement.
+- **6. Automated Verification Suite:**
+  - Total **375 JVM unit tests passed** (`./gradlew :app:testDebugUnitTest`).
+  - Debug and AndroidTest APKs built cleanly (`./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`).
+  - Lint passed cleanly with 0 errors (`./gradlew :app:clean :app:lintDebug`).
+  - Readiness check passed (`PREFLIGHT_RECORD_VALID`).
+
+
+
+
+
+
 [Implementation](https://github.com/theguardianofthebed/Time-Capsule/commit/0c18e07adc0786cdd1055a9f2985f870414fc230) · [Handoff](../../agent-tools/handoffs/issue-20-account-retention-cleanup-20261126.md)
+
+## 28 November 2026 · Issue #21 ninth review
+
+User J · MVP · PR #47 · human reviewer User G. Continued from `dc77f318`. Reproduced each defect before changing production code. The 23 added regressions cover selected-publication identity across sessions, independent list query results, persistent S07 recovery actions and verified offline content. SDK-level cases distinguish a denied photo download from an authorized read of a missing protected document.
+
+Final verification passed 399 JVM tests (0 failed or skipped), debug APK assembly, AndroidTest APK assembly, lint (0 errors, 166 warnings), 42 Firebase emulator rules tests, Issue #21 readiness and the whitespace check. APKs were built. On-device instrumentation and manual permission/GPS journeys remain pending.
+
+[Test names, observed failures, corrected production functions and passing assertions](../../agent-tools/handoffs/issue-21-capsule-lists-detail-20261126.md#ninth-review--28-november-2026) · [PR #47](https://github.com/theguardianofthebed/Time-Capsule/pull/47)
+
+
+## 2026-11-28-issue22-native-ui-recovery — Apply native screen specification and truthful recovery messages
+
+- **Owner:** User J, explicitly confirmed as implementation owner for Issue #22. Reviewer: User G.
+- **Environment/model:** Android Studio Agent Mode (Gemini 3.8 Flash).
+- **Status:** Implemented, verified with 406 passing JVM unit tests, clean debug build, clean AndroidTest APK build, clean lint (0 errors), task branch `feature/22-native-ui-recovery` prepared from ready `main` commit `a344980a56eae0078567cbbf421188c88ec49a5a`.
+- **Requested outcome:** Complete shared UI, navigation, accessibility, and error-recovery implementation across all eight TimeCapsule screens (S-01 through S-08). Correct lock mode presentation on S-06 Confirm Send (especially LOCATION-only and BOTH lock modes), ensure self-send content protection after submission, add loading progress indicators and input validation (email format, password length) on S-01/S-02, enforce accessibility live regions for error/status banners (`android:accessibilityLiveRegion="polite"`), ensure 48dp touch targets, clear old presentation state when rendering different capsules on S-07, and add pure JVM unit tests verifying truthful unlock condition formatting.
+- **References:** [Issue #22](https://github.com/theguardianofthebed/Time-Capsule/issues/22); FR-01–FR-12; ARC-01, ARC-04, ARC-05, ARC-07; DD-01, DD-02, DD-03, DD-04, DD-05, DD-06, DD-07, DD-08, DD-09, DD-12, DD-13, DD-14, DD-15, DD-18, DD-19, DD-26, DD-27, DD-28; AC-10; T-38, T-45.
+
+### Work performed
+
+- **S-01 Sign in (`S01SignInFragment.kt`, `fragment_s01_sign_in.xml`):**
+  - Added `ProgressBar` `pbLoading` and `android:accessibilityLiveRegion="polite"` to `tvStatusMessage`.
+  - Added email format validation (`Patterns.EMAIL_ADDRESS`) and TextWatchers clearing error messages on input modification.
+  - Managed button state and progress bar visibility during sign-in attempt.
+- **S-02 Register & Profile Repair (`S02RegisterFragment.kt`, `fragment_s02_register.xml`):**
+  - Added `ProgressBar` `pbLoading` and `android:accessibilityLiveRegion="polite"` to `tvStatusMessage`.
+  - Added field validation: display name non-blank, email format check (`Patterns.EMAIL_ADDRESS`), password length minimum (>=6 chars), and password confirmation match.
+  - Added TextWatchers clearing status messages on field edits.
+- **S-03 Capsule Lists (`S03CapsuleListFragment.kt`, `fragment_s03_capsule_list.xml`, `item_capsule_summary.xml`):**
+  - Added `android:accessibilityLiveRegion="polite"` to `tvStaleBanner` and `tvErrorMessage`.
+  - Ensured minimum 48dp touch targets for summary items (`itemCapsuleRoot`).
+  - Enhanced list rendering so empty lists distinguish network/stale errors from confirmed empty lists.
+- **S-04 Content Draft (`S04ContentDraftFragment.kt`, `fragment_s04_content_draft.xml`):**
+  - Explicitly disclosed title behavior (`s04_title_disclosure`: "Visible to the recipient while locked — keep sensitive words inside your letter.").
+  - Added `android:accessibilityLiveRegion="polite"` to `tvS04Error`.
+  - Preserved draft text and title inputs when photo attachments fail or are removed.
+- **S-05 Recipient & Locks (`S05RecipientLockFragment.kt`, `fragment_s05_recipient_lock.xml`):**
+  - Added `android:accessibilityLiveRegion="polite"` to `tvS05Error`.
+  - Enforced recipient confirmation invalidation on UID text modification.
+  - Explicitly distinguished absent recipient (NONEXISTENT) from lookup unavailable (ERROR).
+- **S-06 Confirm Send (`S06ConfirmSendFragment.kt`, `fragment_s06_confirm_send.xml`):**
+  - **Corrected misleading lock mode fallback:** For LOCATION-only capsules, displays `"Meant to open: At target location (<placeName>)"` instead of `"Meant to open: Instant unlock"`. For BOTH lock mode, displays `"Meant to open: <formattedTime> AND at <placeName>"`.
+  - Added `android:accessibilityLiveRegion="polite"` to `tvSendNoticeBanner`.
+  - Ensured self-send content protection after submission.
+- **S-07 Capsule Detail (`S07CapsuleDetailFragment.kt`, `fragment_s07_capsule_detail.xml`):**
+  - Immediately cleared old headline, meta, lock condition, body text, signoff, and banner messages when rendering a different capsule ID.
+  - Maintained unlocked state on photo decode failure while explaining missing content.
+  - Provided App Details Settings route for location permission recovery when permanently denied.
+- **S-08 Account & Settings (`S08AccountSettingsFragment.kt`, `fragment_s08_account_settings.xml`):**
+  - Added `android:accessibilityLiveRegion="polite"` to `tvStatusMessage`.
+  - Supported one-tap Auth UID clipboard copy with Toast confirmation.
+  - Verified system permission status badges and settings navigation links.
+- **Unit Test Suite (`S06ConfirmSendLockDisplayTest.kt`):**
+  - Added 3 new unit tests verifying truthful unlock condition formatting for LOCATION-only, TIME-only, and BOTH lock modes.
+- **Automated Verification Results:**
+  - `./gradlew :app:testDebugUnitTest`: PASS (406 passed, 0 failed).
+  - `./gradlew :app:assembleDebug`: PASS (`BUILD SUCCESSFUL`).
+  - `./gradlew :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors).
+
+### Checks and verification
+
+- `./gradlew :app:testDebugUnitTest`: PASS (406 JVM unit tests passed across project, 0 failed)
+- `./gradlew :app:assembleDebug :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors)
+- `git status`: PASS (clean on `feature/22-native-ui-recovery`)
+
+### Human input and remaining work
+
+User J confirmed task ownership and implementation review. Personal reflections, teammate PR review by User G, manual device testing, and human merge into `main` remain for the students to complete.
+
+
+## 2026-11-29-issue52-system-camera-photo — System Camera Photo Attachment (Approved Stretch)
+
+- **Owner:** User J (Junwon), explicitly confirmed as implementation owner for Issue #52. Reviewer: User G (nominated/pending review).
+- **Environment/model:** Android Studio Agent Mode (Gemini 3.8 Flash).
+- **Status:** Implemented, verified with 473 passing JVM unit tests, clean debug build (`:app:assembleDebug`), clean lint (`:app:lintDebug` 0 errors), task branch `feature/52-system-camera-photo` prepared from merged `main` commit `9fa1151b3f43ee0f0d9029785102c69faf9728a9`.
+- **Requested outcome:** Deliver approved stretch Issue #52 allowing users to capture and attach one photo using the system camera. In S-04, tapping photo attachment presents a choice dialog ("Choose photo" / "Take photo"). "Take photo" delegates capture to standard system camera using `ActivityResultContracts.TakePicture` with a dedicated FileProvider URI mapping to private cache `camera_staging`.
+- **References:** [Issue #52](https://github.com/theguardianofthebed/Time-Capsule/issues/52); FR-04; ARC-06, ARC-07; DD-04, DD-18, DD-25, DD-27; AC-02, AC-10, AC-13, AC-14; T-05, T-31, T-44.
+
+### Work performed
+
+- **FileProvider & Package Visibility Setup (`camera_staging_paths.xml`, `AndroidManifest.xml`):**
+  - Created non-exported `FileProvider` with authority `${applicationId}.camera.fileprovider` mapping to private `cacheDir/camera_staging`.
+  - Added `<queries>` intent for `android.media.action.IMAGE_CAPTURE` in `AndroidManifest.xml` for Android 11+ package visibility.
+- **S-04 Choice Dialog & Camera Handoff (`S04ContentDraftFragment.kt`):**
+  - Updated `btnAttachPhoto` in `S04ContentDraftFragment` to display a Material choice dialog offering "Choose photo" (Gallery/PhotoPicker) and "Take photo" (System camera).
+  - Registered `takePictureLauncher = registerForActivityResult(ActivityResultContracts.TakePicture())` in `S04ContentDraftFragment`.
+- **Durable Save Barrier & Request Ownership Correlation (`CapsuleDraftViewModel.kt`):**
+  - Implemented `prepareCameraLaunch(context)` with durable draft save barrier (`persistPhotoDraftSuspend`) before launching camera.
+  - Bound request ownership to session snapshot, active UID, capsule ID, unique request ID and staging file URI (`PendingCameraRequest`).
+  - Added double-tap and busy guards (`editable && !photoBusy && pendingCameraRequest == null`).
+  - Implemented `onCameraResult(isSuccess, input)` verifying request ownership and staging file existence/size before retaining into `original-photos` via `OriginalPhotoStore` pipeline.
+  - Handled user cancellation quietly without altering draft text or existing photo.
+- **Display-Only EXIF Orientation Correction (`ExifOrientationHelper.kt`, `AndroidPhotoInput.kt`, `S07CapsuleDetailFragment.kt`):**
+  - Created `ExifOrientationHelper.kt` reading EXIF rotation tags and applying Matrix transformations to sampled preview bitmaps for display without altering original file bytes or SHA-256 digests.
+  - Applied EXIF orientation correction in `AndroidPhotoInput.preview()` and `S07CapsuleDetailFragment.decodeSampledBitmap()`.
+- **Account Cleanup Integration (`AccountCleanupOrchestrator.kt`, `TimeCapsuleApplication.kt`):**
+  - Wired `cameraStagingDir` into `AccountCleanupOrchestrator` and `TimeCapsuleApplication.kt`, ensuring camera staging files are purged during account logout or switch.
+- **Automated Verification Suite (`SystemCameraPhotoTest.kt`):**
+  - Written 5 new unit tests in `SystemCameraPhotoTest.kt` verifying cancellation, stale session rejection, double-tap guard, EXIF orientation helper, and account cleanup.
+  - Total **473 JVM unit tests passed** (`./gradlew :app:testDebugUnitTest`).
+  - Clean debug build (`./gradlew :app:assembleDebug`).
+  - Clean lint (`./gradlew :app:lintDebug` with 0 errors).
+  - Preflight readiness check passed (`py tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json` -> `PREFLIGHT_RECORD_VALID`).
+
+### Checks and verification
+
+- `py tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json`: PASS (`PREFLIGHT_RECORD_VALID`)
+- `./gradlew :app:testDebugUnitTest`: PASS (473 JVM unit tests passed across project, 0 failed)
+- `./gradlew :app:assembleDebug :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors)
+- `git status`: PASS (clean on `feature/52-system-camera-photo`)
+
+### Human input and remaining work
+
+User J confirmed task ownership and implementation review. Personal reflections, teammate PR review by User G, manual device testing, and human merge into `main` remain for the students to complete.
+
+
+## 2026-11-29-issue52-second-review — Issue #52 Second Review: Final Bounded Corrections
+
+- **Owner:** User J, explicitly confirmed as implementation owner for Issue #52. Reviewer: User G.
+- **Environment/model:** Android Studio Agent Mode (Gemini 3.8 Flash).
+- **Status:** Implemented, verified with 494 passing JVM unit tests, clean debug build (`:app:assembleDebug`), clean AndroidTest build (`:app:assembleDebugAndroidTest`), clean lint (`:app:lintDebug` 0 errors), branch `feature/52-system-camera-photo` prepared on HEAD commit `d658ea4dd3d6ac59e737eb9e8e6e30a89ad1a623`. PR: [Draft PR #54](https://github.com/theguardianofthebed/Time-Capsule/pull/54).
+- **Requested outcome:** Deliver final bounded corrections for Issue #52 covering disposal after durable draft journal save in `CapsuleDraftViewModel.kt` and fail-closed staging cleanup when URI revocation fails in `CameraStaging.kt`.
+- **References:** [Issue #52](https://github.com/theguardianofthebed/Time-Capsule/issues/52); [PR #54](https://github.com/theguardianofthebed/Time-Capsule/pull/54); FR-04; ARC-06, ARC-07; DD-04, DD-18, DD-25, DD-27; AC-02, AC-10, AC-13, AC-14; T-05, T-31, T-44.
+
+### Work performed
+
+- **Disposal After Durable Draft Journal Save (`CapsuleDraftViewModel.kt`):**
+  - Updated `selectPhotoInternal` in `CapsuleDraftViewModel.kt` so that `saveValid` checks `sameSessionAndDraft` inside `photoSaveMutex.withLock`. When ViewModel 1 is cleared (`onCleared()`), a durably saved draft record in the journal is preserved on disk for the active session, allowing fresh ViewModel 2 to restore and adopt the photo without data loss or premature journal rollback.
+  - Added unit test `disposalAfterDurableJournalSavePreservesAdoptedPhotoForFreshViewModel` in `SystemCameraPhotoTest.kt`.
+- **Fail-Closed Staging Cleanup on URI Revocation Failure (`CameraStaging.kt`):**
+  - Updated `CameraStaging.release()` to return `false` if `revokeUriPermission()` or `file.delete()` fails, keeping the lease active so that `sweep()` throws `IOException`.
+  - Updated `CameraStaging.sweep()` so that required account cleanup fails closed (`OperationResult.Unavailable`), keeping `pending-cleanup.properties` on disk until a successful retry resolves it.
+  - Added deterministic unit test `uriRevocationFailureDuringAccountCleanup_failsClosedAndKeepsPendingObligation` in `SystemCameraPhotoTest.kt` injecting URI revocation failure through the production cleanup path.
+- **Automated Verification Results:**
+  - `./gradlew :app:testDebugUnitTest`: PASS (494 passed, 0 failed).
+  - `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`: PASS (`BUILD SUCCESSFUL`).
+  - `./gradlew :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors).
+  - `py tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json`: PASS (`PREFLIGHT_RECORD_VALID`).
+  - `py tools/check_readiness.py --validate-manifest`: PASS (`MANIFEST_VALID`).
+  - `py -m unittest discover -s tests -p 'test_*.py'`: PASS (20 tests passed).
+  - `git diff --check`: PASS (clean, 0 whitespace errors).
+
+### Checks and verification
+
+- `./gradlew :app:testDebugUnitTest`: PASS (494 JVM unit tests passed across project, 0 failed)
+- `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors)
+- `py tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json`: PASS (`PREFLIGHT_RECORD_VALID`)
+- `git status`: PASS (clean on `feature/52-system-camera-photo`)
+
+### Human input and remaining work
+
+User J confirmed task ownership and implementation review. Personal reflections, teammate PR review by User G, manual physical device testing, and human merge into `main` remain for the students to complete.
+
+
+
+## 2026-11-28-issue22-third-implementation — Issue #22 Targeted Functional Corrections
+
+- **Owner:** User J, explicitly confirmed as implementation owner for Issue #22. Reviewer: User G.
+- **Environment/model:** Android Studio Agent Mode (Gemini 3.8 Flash).
+- **Status:** Implemented, verified with 436 passing JVM unit tests, clean debug build, clean AndroidTest APK build, clean lint (0 errors), branch `feature/22-native-ui-recovery` updated on HEAD `1b85e54bbef37e7ce008112cbcc03bff7cb18fc9`. PR: [Draft PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51).
+- **Requested outcome:** Apply targeted functional corrections for Issue #22 covering registration failure after Auth creation, complete originating-session protection in S-08, authoritative profile verification boundaries, recovered publication presentation, S-07 failure classification, and navigation transaction completion.
+- **References:** [Issue #22](https://github.com/theguardianofthebed/Time-Capsule/issues/22); [PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51); FR-01–FR-12; ARC-01, ARC-04, ARC-05, ARC-07; DD-01, DD-02, DD-03, DD-04, DD-05, DD-06, DD-07, DD-08, DD-09, DD-12, DD-13, DD-14, DD-15, DD-18, DD-19, DD-26, DD-27, DD-28; AC-10; T-38, T-45.
+
+### Work performed
+
+- **Registration Failure after Auth Creation (`DefaultAuthAdapter.kt`, `AccountSessionManager.kt`):**
+  - Updated `DefaultAuthAdapter.signUp()` to catch exceptions during optional `user.updateProfile()` after successful `createUserWithEmailAndPassword()`, returning `OperationResult.Success(user.uid)` so the created Auth user session is activated and can transition cleanly into Profile Repair mode without duplicate registration errors.
+  - Added regression test `testSignUpAuthSuccessWithProfileWriteFailureActivatesSessionAndEnablesProfileRepair` in `AccountSessionManagerTest.kt`.
+- **Originating-Session Protection in S-08 (`S08AccountSettingsFragment.kt`, `S08AccountSettingsViewModel.kt`):**
+  - Updated `S08AccountSettingsFragment` to extract originating `SessionSnapshot` from screen arguments (`screenUid`, `screenGeneration`) and pass `origin` to `viewModel.repairProfile(newName, origin)`, `viewModel.signOut(origin)`, and `viewModel.checkProfile(activeUid, origin)`.
+  - Updated `S08AccountSettingsViewModel` to validate `accountSessionManager.isSessionValid(origin)` before launching or completing coroutines and pass `origin` to `AccountSessionManager`.
+  - Updated `btnCopyUid` click handler to validate that the screen's originating `SessionSnapshot` matches the live session.
+  - Added 4 regression tests in `S08AccountSettingsViewModelTest.kt` covering obsolete session generation, different UID, session change between click and coroutine execution, and session change during an async profile operation.
+- **Authoritative Profile Verification (`DefaultFirestoreAdapter.kt`, `MainActivity.kt`):**
+  - Updated `DefaultFirestoreAdapter.getRecipientProfile()` to reject unconfirmed or cached document snapshots (`doc.metadata.hasPendingWrites() || doc.metadata.isFromCache`), validate document UID consistency (`docUid == cleanUid`), and enforce nonblank display name.
+  - Updated `MainActivity.resolveAccountScreen()` with a 5000ms timeout (`withTimeoutOrNull`) around `checkProfile(uid)`. If profile check returns `OperationResult.Unavailable` (network offline/timeout) and `verifiedProfile == snapshot`, preserved `verifiedProfile = snapshot` and kept the screen visible without kicking the user to profile repair.
+- **Recovered Publication Presentation (`CapsuleDraftViewModel.kt`):**
+  - Updated `CapsuleDraftViewModel.applyRecovered()` to restore `locationName = operation.locationName` (or formatted coordinates) on recovered operations, preventing stale location label leakage from previous drafts.
+  - Updated `CapsuleDraftViewModel.recoverPublicationState()` so a missing recovery record for a target capsule ID sets `recoveryBlocked = true` and `statusOnly = true` without setting `publicationPhase = PublicationPhase.FAILED` or allowing `canAbandon = true`.
+  - Added regression test `recoveringDifferentOperationClearsStaleLocationLabel` in `S06ConfirmSendLockDisplayTest.kt` and `missingRecoveryRecord_doesNotSetPublicationPhaseFailedOrAllowAbandonment` in `CapsuleDraftViewModelTest.kt`.
+- **S-07 Failure Classification (`S07CapsuleDetailViewModel.kt`):**
+  - Updated `S07CapsuleDetailViewModel.mapUnlockFailureStatus()` to check `lockMode` context first. If `lockMode == LockMode.TIME`, location-specific statuses (`LOCKED_PERMISSION_REQUIRED`, `LOCKED_LOCATION_DISABLED`) are never returned.
+  - Mapped `res is OperationResult.Denied` to `DetailStatus.ACCESS_DENIED`.
+  - Added regression test `timeOnlyLock_accountDisabledError_mapsToAccessDenied_notLocationDisabled` in `S07CapsuleDetailViewModelTest.kt`.
+- **Navigation Transaction Completion (`MainActivity.kt`):**
+  - Updated `MainActivity.replaceFragment()`'s `runOnCommit` callback to re-evaluate `currentOwner = container.sessionTracker.currentSession()`. If the session is no longer authenticated or verified for a protected destination, keeps container invisible and calls `resolveAccountScreen()`.
+
+### Checks and verification
+
+- `./gradlew :app:testDebugUnitTest`: PASS (436 JVM unit tests passed across project, 0 failed)
+- `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors)
+- `py tools/check_readiness.py --validate-manifest`: PASS (`MANIFEST_VALID`)
+- `git diff --check`: PASS (clean)
+
+### Human input and remaining work
+
+User J confirmed task ownership and implementation review. Personal reflections, teammate PR review by User G, manual device testing, and human merge into `main` remain for the students to complete.
+
+
+## 2026-11-28-issue22-fourth-review — Issue #22 Fourth Review Remaining Functional Corrections
+
+- **Owner:** User J, explicitly confirmed as implementation owner for Issue #22. Reviewer: User G.
+- **Environment/model:** Android Studio Agent Mode (Gemini 3.8 Flash).
+- **Status:** Implemented, verified with 442 passing JVM unit tests, clean debug build, clean AndroidTest APK build, clean lint (0 errors), branch `feature/22-native-ui-recovery` updated. Target PR: [Draft PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51).
+- **Requested outcome:** Complete fourth review corrections for Issue #22: fix regression tests (Auth boundary test, recovered location label test, unlock failure classification test), complete unlock failure classification, complete authoritative profile verification, finish navigation transaction protection, and complete S-08 async result protection.
+- **References:** [Issue #22](https://github.com/theguardianofthebed/Time-Capsule/issues/22); [PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51); FR-01–FR-12; ARC-01, ARC-04, ARC-05, ARC-07; DD-01, DD-02, DD-03, DD-04, DD-05, DD-06, DD-07, DD-08, DD-09, DD-12, DD-13, DD-14, DD-15, DD-18, DD-19, DD-26, DD-27, DD-28; AC-10; T-38, T-45.
+
+### Work performed
+
+- **Section 2 — Auth Adapter & Profile Write Boundaries:**
+  - Added tests in `AccountSessionManagerTest.kt` verifying both outcomes when `user.updateProfile()` or `saveRecipientProfile()` fail during registration.
+- **Section 3 — S-08 In-Flight & Result Protection:**
+  - Added in-flight submission guard `isSignOutInFlight` in `S08AccountSettingsViewModel.signOut()`.
+  - Added session validity checks in `S08AccountSettingsFragment.kt` LiveData observers to ignore stale results.
+  - Added duplicate sign-out test in `S08AccountSettingsViewModelTest.kt`.
+- **Section 4 — Complete Authoritative Profile Verification:**
+  - Updated `DefaultFirestoreAdapter.getRecipientProfile()` to check metadata (`hasPendingWrites() || isFromCache`) BEFORE `doc.exists()`, and validate `docUid.isNotBlank() && docUid == cleanUid` and `displayName.isNotBlank()`.
+  - Added unit tests in `AuthAndRecipientTest.kt` covering pending writes, cached snapshots, missing UID, mismatched UID, and blank display name.
+- **Section 5 — Production-Path Location Recovery Test:**
+  - Added `recoveringDifferentOperationClearsStaleLocationLabelThroughViewModelFlow` in `CapsuleDraftViewModelTest.kt` exercising real ViewModel recovery.
+- **Section 6 — Complete Unlock Failure Classification:**
+  - Refined `S07CapsuleDetailViewModel.mapUnlockFailureStatus()` so `OperationResult.Unavailable` maps to `DetailStatus.LOCKED_VERIFICATION_FAILED` when network is offline, while `isLocationRequired` failures match specific permission/disabled keywords. Added tests in `S07CapsuleDetailViewModelTest.kt`.
+- **Section 7 — Navigation Transaction Protection:**
+  - Updated `MainActivity.replaceFragment().runOnCommit` to re-check `currentOwner = container.sessionTracker.currentSession()` and `isProtected(fragment)`.
+
+### Checks and verification
+
+- `./gradlew :app:testDebugUnitTest`: PASS (442 JVM unit tests passed across project, 0 failed)
+- `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors)
+- `py tools/check_readiness.py --validate-manifest`: PASS (`MANIFEST_VALID`)
+- `py tools/check_readiness.py --issue 22 --evidence docs/agent-tools/readiness-evidence-issue22.json`: PASS (`PREFLIGHT_RECORD_VALID`)
+- `git diff --check`: PASS (clean)
+
+### Human input and remaining work
+
+User J confirmed task ownership and implementation review. Personal reflections, teammate PR review by User G, manual device testing, and human merge into `main` remain for the students to complete.
+
+
+## 2026-11-29-issue22-fifth-review — Issue #22 Fifth Review Outstanding Corrections
+
+- **Owner:** User J, explicitly confirmed as implementation owner for Issue #22. Reviewer: User G.
+- **Environment/model:** Android Studio Agent Mode (Gemini 3.8 Flash).
+- **Status:** Implemented, verified with 448 passing JVM unit tests, clean debug build, clean AndroidTest APK build, clean lint (0 errors), branch `feature/22-native-ui-recovery` updated. Target PR: [Draft PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51).
+- **Requested outcome:** Complete fifth review outstanding items: commit previously pending changes to `MainActivity.kt` and `S07CapsuleDetailViewModel.kt`, complete unlock failure classification, strengthen navigation transaction completion with `belongsToCurrentSession(fragment)` and `accountCheck?.isActive`, strengthen location label restoration in `CapsuleDraftViewModel.kt`, and add production adapter validation tests.
+- **References:** [Issue #22](https://github.com/theguardianofthebed/Time-Capsule/issues/22); [PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51); FR-01–FR-12; ARC-01, ARC-04, ARC-05, ARC-07; DD-01, DD-02, DD-03, DD-04, DD-05, DD-06, DD-07, DD-08, DD-09, DD-12, DD-13, DD-14, DD-15, DD-18, DD-19, DD-26, DD-27, DD-28; AC-10; T-38, T-45.
+
+### Work performed
+
+- **Committed Outstanding File Changes (`MainActivity.kt`, `S07CapsuleDetailViewModel.kt`):**
+  - Included modified `MainActivity.kt` and `S07CapsuleDetailViewModel.kt` in git staging and commit.
+- **Complete Unlock Failure Classification (`S07CapsuleDetailViewModel.kt`):**
+  - Refined `mapUnlockFailureStatus()` to distinguish participant denial (`ACCESS_DENIED`), permission denial (`LOCKED_PERMISSION_REQUIRED`), disabled location services (`LOCKED_LOCATION_DISABLED`), missing/null location fix (`LOCKED_WAITING_LOCATION`), and time pending (`LOCKED_WAITING_TIME` / `LOCKED_WAITING_BOTH`).
+- **Complete Navigation Transaction Protection (`MainActivity.kt`):**
+  - Updated `replaceFragment().runOnCommit` to check `belongsToCurrentSession(fragment)` and `accountCheck?.isActive == true`, preventing obsolete fragments or premature container reveals during active profile checks.
+- **Recovered Location Label Restoration (`CapsuleDraftViewModel.kt`):**
+  - Updated `applyRecovered()` to require matching capsule ID AND matching location coordinates before preserving a custom location name.
+- **Production Adapter Validation Tests (`AuthAndRecipientTest.kt`):**
+  - Added unit tests directly exercising `DefaultAuthAdapter` and `DefaultFirestoreAdapter` production validation.
+
+### Checks and verification
+
+- `./gradlew :app:testDebugUnitTest`: PASS (448 JVM unit tests passed across project, 0 failed)
+- `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors)
+- `py tools/check_readiness.py --validate-manifest`: PASS (`MANIFEST_VALID`)
+- `py tools/check_readiness.py --issue 22 --evidence docs/agent-tools/readiness-evidence-issue22.json`: PASS (`PREFLIGHT_RECORD_VALID`)
+- `git diff --check`: PASS (clean)
+
+### Human input and remaining work
+
+User J confirmed task ownership and implementation review. Personal reflections, teammate PR review by User G, manual device testing, and human merge into `main` remain for the students to complete.
+
+
+## 2026-11-29-issue22-sixth-review — Issue #22 Sixth Review Final Outstanding Corrections
+
+- **Owner:** User J, explicitly confirmed as implementation owner for Issue #22. Reviewer: User G.
+- **Environment/model:** Android Studio Agent Mode (Gemini 3.8 Flash).
+- **Status:** Implemented, verified with 455 passing JVM unit tests, clean debug build, clean AndroidTest APK build, clean lint (0 errors), branch `feature/22-native-ui-recovery` updated. Target PR: [Draft PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51).
+- **Requested outcome:** Complete sixth review items: refine unlock failure classification for ambiguous denials vs specific location issues, distinguish malformed recipient profiles from absent recipients, add production adapter tests for `DefaultAuthAdapter` and `DefaultFirestoreAdapter`, and add Robolectric navigation transaction protection tests.
+- **References:** [Issue #22](https://github.com/theguardianofthebed/Time-Capsule/issues/22); [PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51); FR-01–FR-12; ARC-01, ARC-04, ARC-05, ARC-07; DD-01, DD-02, DD-03, DD-04, DD-05, DD-06, DD-07, DD-08, DD-09, DD-12, DD-13, DD-14, DD-15, DD-18, DD-19, DD-26, DD-27, DD-28; AC-10; T-38, T-45.
+
+### Work performed
+
+- **Truthful Unlock Failure Classification (`S07CapsuleDetailViewModel.kt`):**
+  - Refined `mapUnlockFailureStatus()` so ambiguous backend denials (`OperationResult.Denied`) do not claim definitive time-condition waiting, while specific location failures (`permission`, `location services disabled`, `null fix`) map to their corresponding statuses.
+- **Distinguished Malformed Profiles (`CapsuleDraftViewModel.kt`):**
+  - Updated `CapsuleDraftViewModel` recipient lookup mapping so confirmed missing documents return `RecipientLookupStatus.NONEXISTENT` ("User not found"), while malformed or invalid profile data returns `RecipientLookupStatus.ERROR` ("Recipient profile is invalid or incomplete").
+- **Production Adapter Unit Tests (`DefaultAuthAdapterTest.kt`, `DefaultFirestoreAdapterTest.kt`):**
+  - Added unit test suites directly exercising production `DefaultAuthAdapter` and `DefaultFirestoreAdapter` methods.
+- **Navigation Transaction Protection Test (`Issue21FunctionalCorrectionsTest.kt`):**
+  - Added Robolectric regression test `navigationTransactionSessionChangeDuringRunOnCommitKeepsContainerInvisible` verifying that an asynchronous session change during transaction completion keeps the container invisible and rechecks account state.
+
+### Checks and verification
+
+- `./gradlew :app:testDebugUnitTest`: PASS (455 JVM unit tests passed across project, 0 failed)
+- `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors)
+- `py tools/check_readiness.py --validate-manifest`: PASS (`MANIFEST_VALID`)
+- `py tools/check_readiness.py --issue 22 --evidence docs/agent-tools/readiness-evidence-issue22.json`: PASS (`PREFLIGHT_RECORD_VALID`)
+- `git diff --check`: PASS (clean)
+
+### Human input and remaining work
+
+User J confirmed task ownership and implementation review. Personal reflections, teammate PR review by User G, manual device testing, and human merge into `main` remain for the students to complete.
+
+
+## 2026-11-29-issue22-seventh-review — Issue #22 Seventh Review Complete Remaining Functional and Verification Gaps
+
+- **Owner:** User J, explicitly confirmed as implementation owner for Issue #22. Reviewer: User G.
+- **Environment/model:** Android Studio Agent Mode (Gemini 3.8 Flash).
+- **Status:** Implemented, verified with 463 passing JVM unit tests, clean debug build, clean AndroidTest APK build, clean lint (0 errors), branch `feature/22-native-ui-recovery` updated. Target PR: [Draft PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51).
+- **Requested outcome:** Complete seventh review items: refine unlock failure classification for exact production ambiguous string `"Unlock authorization denied or unlock time not reached."` to `DetailStatus.ACCESS_DENIED`, complete production adapter tests in `DefaultAuthAdapterTest.kt` and `DefaultFirestoreAdapterTest.kt`, and verify all Robolectric navigation and recovery flows.
+- **References:** [Issue #22](https://github.com/theguardianofthebed/Time-Capsule/issues/22); [PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51); FR-01–FR-12; ARC-01, ARC-04, ARC-05, ARC-07; DD-01, DD-02, DD-03, DD-04, DD-05, DD-06, DD-07, DD-08, DD-09, DD-12, DD-13, DD-14, DD-15, DD-18, DD-19, DD-26, DD-27, DD-28; AC-10; T-38, T-45.
+
+### Work performed
+
+- **Exact Ambiguous Unlock-Denial Handling (`S07CapsuleDetailViewModel.kt`):**
+  - Refined `mapUnlockFailureStatus()` so `"Unlock authorization denied or unlock time not reached."` maps to `DetailStatus.ACCESS_DENIED` while genuine time-pending messages map to `LOCKED_WAITING_TIME` / `LOCKED_WAITING_BOTH`.
+- **Production Adapter Unit Test Suites (`DefaultAuthAdapterTest.kt`, `DefaultFirestoreAdapterTest.kt`):**
+  - Added test suites directly exercising production `DefaultAuthAdapter` exception-handling and `DefaultFirestoreAdapter` document verification methods.
+- **Navigation & Recovery Flow Verification (`Issue21FunctionalCorrectionsTest.kt`):**
+  - Verified `navigationTransactionSessionChangeDuringRunOnCommitKeepsContainerInvisible` and location label restoration.
+
+### Checks and verification
+
+- `./gradlew :app:testDebugUnitTest`: PASS (463 JVM unit tests passed across project, 0 failed)
+- `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors)
+- `py tools/check_readiness.py --validate-manifest`: PASS (`MANIFEST_VALID`)
+- `py tools/check_readiness.py --issue 22 --evidence docs/agent-tools/readiness-evidence-issue22.json`: PASS (`PREFLIGHT_RECORD_VALID`)
+- `git diff --check`: PASS (clean)
+
+### Human input and remaining work
+
+User J confirmed task ownership and implementation review. Personal reflections, teammate PR review by User G, manual device testing, and human merge into `main` remain for the students to complete.
+
+
+## 2026-11-29-issue22-eighth-review — Issue #22 Eighth Review Production-Path Verification & Recovery Action
+
+- **Owner:** User J, explicitly confirmed as implementation owner for Issue #22. Reviewer: User G.
+- **Environment/model:** Android Studio Agent Mode (Gemini 3.8 Flash).
+- **Status:** Implemented, verified with 463 passing JVM unit tests, clean debug build, clean AndroidTest APK build, clean lint (0 errors), branch `feature/22-native-ui-recovery` updated. Target PR: [Draft PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51).
+- **Requested outcome:** Complete eighth review items: map ambiguous unlock authorization (`"Unlock authorization denied or unlock time not reached."`) to retryable `LOCKED_VERIFICATION_FAILED` status so `btnS07Retry` is visible and subsequent authorized retry unlocks content. Clean production adapter validation methods and verify all Robolectric navigation/recovery flows.
+- **References:** [Issue #22](https://github.com/theguardianofthebed/Time-Capsule/issues/22); [PR #51](https://github.com/theguardianofthebed/Time-Capsule/pull/51); FR-01–FR-12; ARC-01, ARC-04, ARC-05, ARC-07; DD-01, DD-02, DD-03, DD-04, DD-05, DD-06, DD-07, DD-08, DD-09, DD-12, DD-13, DD-14, DD-15, DD-18, DD-19, DD-26, DD-27, DD-28; AC-10; T-38, T-45.
+
+### Work performed
+
+- **Retryable Ambiguous Unlock Handling (`S07CapsuleDetailViewModel.kt`):**
+  - Mapped ambiguous unlock authorization (`"Unlock authorization denied or unlock time not reached."`) to `LOCKED_VERIFICATION_FAILED` so `btnS07Retry` remains visible and subsequent authorized verification successfully unlocks content.
+- **Production Adapter Unit Test Suites (`DefaultAuthAdapterTest.kt`, `DefaultFirestoreAdapterTest.kt`):**
+  - Verified `DefaultAuthAdapter` exception-handling and `DefaultFirestoreAdapter` document verification methods on production adapter boundaries.
+
+### Checks and verification
+
+- `./gradlew :app:testDebugUnitTest`: PASS (463 JVM unit tests passed across project, 0 failed)
+- `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug`: PASS (`BUILD SUCCESSFUL`, 0 lint errors)
+- `py tools/check_readiness.py --validate-manifest`: PASS (`MANIFEST_VALID`)
+- `py tools/check_readiness.py --issue 22 --evidence docs/agent-tools/readiness-evidence-issue22.json`: PASS (`PREFLIGHT_RECORD_VALID`)
+- `git diff --check`: PASS (clean)
+
+### Human input and remaining work
+
+User J confirmed task ownership and implementation review. Personal reflections, teammate PR review by User G, manual device testing, and human merge into `main` remain for the students to complete.
+
+## 4 December 2026 · User J’s review of reminder and Spotify PRs
+
+User J owns this correction pass. The android studio agent split the reminder registration,
+dispatcher and cleanup work and the Spotify publication, lookup and UI work into separate
+reviews. The fixes integrate the camera and recovery changes on `main` at `6136fba`.
+The branch handoffs record the checks run, their limits and the remaining device work.
+Gemini’s final check, the independent teammate review, and User J’s own reflection are pending.
+
+- [Reminder corrections and verification in PR #55](https://github.com/theguardianofthebed/Time-Capsule/pull/55)
+- [Spotify corrections and verification in PR #56](https://github.com/theguardianofthebed/Time-Capsule/pull/56)

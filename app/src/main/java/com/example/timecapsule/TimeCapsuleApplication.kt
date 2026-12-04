@@ -24,6 +24,7 @@ import com.example.timecapsule.data.publication.CapsulePublicationCoordinator
 import com.example.timecapsule.data.publication.FrozenOperationJournal
 import com.example.timecapsule.data.publication.OriginalPublicationMedia
 import com.example.timecapsule.data.publication.PrivatePublicationDrafts
+import com.example.timecapsule.data.push.PushReminderRuntime
 import com.example.timecapsule.data.recovery.ForegroundRecoveryCoordinator
 import com.example.timecapsule.data.session.DefaultSessionTracker
 import com.google.firebase.auth.FirebaseAuth
@@ -41,7 +42,8 @@ class TimeCapsuleApplication : Application() {
     @Volatile
     var container: AppDependencyContainer? = null
         private set
-    var pushReminders: com.example.timecapsule.data.push.PushReminderRuntime? = null
+    @Volatile
+    var pushReminders: PushReminderRuntime? = null
         private set
 
     override fun onCreate() {
@@ -78,25 +80,38 @@ class TimeCapsuleApplication : Application() {
                 return false
             }
         } else {
-            if (!FirebaseConfig.isFirebaseAvailable(targetContext)) {
+            if (!FirebaseConfig.isFirebaseAvailable(targetContext) ||
+                (BuildConfig.CLOUD_PUSH_ENABLED && !FirebaseConfig.isApprovedPushProject(BuildConfig.APPROVED_PUSH_PROJECT_ID))
+            ) {
                 container = null
                 return false
             }
         }
 
-        return try {
-            val created = createContainer(targetContext)
-            container = created
-            if (BuildConfig.CLOUD_PUSH_ENABLED) {
-                pushReminders = com.example.timecapsule.data.push.PushReminderRuntime(
-                    targetContext, created.sessionTracker
-                )
-            }
-            true
+        val created = try {
+            createContainer(targetContext)
         } catch (_: Exception) {
-            container = null
-            false
+            return false
         }
+        installContainer(created) {
+            if (BuildConfig.CLOUD_PUSH_ENABLED) {
+                PushReminderRuntime(
+                    targetContext, created.sessionTracker,
+                    created.accountSessionManager::restoreSessionIfAuthenticated
+                )
+            } else null
+        }
+        return true
+    }
+
+    /** Publishes the verified core dependencies even when optional messaging cannot start. */
+    internal fun installContainer(created: AppDependencyContainer, createPush: () -> PushReminderRuntime?) {
+        pushReminders = try {
+            createPush()
+        } catch (_: Exception) {
+            null
+        }
+        container = created
     }
 
     /** Creates the process-wide [AppDependencyContainer] with application context dependencies. */
@@ -135,15 +150,24 @@ class TimeCapsuleApplication : Application() {
             root = File(noBackupDir, "photo-drafts")
         )
 
+        val cameraStagingDir = File(context.cacheDir, "camera_staging")
+
         val accountCleanupOrchestrator = AccountCleanupOrchestrator(
-            clearPushReminders = { uid -> pushReminders?.clearAccount(uid) },
+            clearPushReminders = { uid ->
+                val runtime = pushReminders
+                if (runtime != null) runtime.clearAccount(uid)
+                else PushReminderRuntime.clearLocalAccount(context, uid)
+            },
+            beforeSdkSignOut = { uid -> pushReminders?.beforeSdkSignOut(uid) },
             retentionAdapter = retentionAdapter,
             journal = operationJournal,
             originalPhotoStore = originalPhotoStore,
             photoDraftJournal = photoDraftJournal,
             unlockNotificationCoordinator = unlockNotificationCoordinator,
             noBackupDir = noBackupDir,
-            frozenPhotosDir = File(noBackupDir, "frozen-photos")
+            frozenPhotosDir = File(noBackupDir, "frozen-photos"),
+            cameraStagingDir = cameraStagingDir,
+            cameraContext = context.applicationContext
         )
 
         val accountSessionManager = accountCleanupOrchestrator.sessionManager(authAdapter, firestoreAdapter, sessionTracker)

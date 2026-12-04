@@ -8,90 +8,110 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessaging
 import java.io.File
-import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.asDeferred
 import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** Binds device delivery to the active session and the user's Android notification settings. */
-class PushReminderRuntime(context: Context, private val sessions: SessionTracker) {
+/** Binds generic FCM delivery to the restored app session and Android notification settings. */
+class PushReminderRuntime(
+    context: Context,
+    sessions: SessionTracker,
+    private val restoreSession: suspend () -> String?
+) {
     private val app = context.applicationContext
     private val renderer = AndroidPushReminderRenderer(app)
-    private val prefs = app.getSharedPreferences("push-reminder-installation", Context.MODE_PRIVATE)
-    private val installation = prefs.getString("id", null) ?: UUID.randomUUID().toString().also {
-        prefs.edit().putString("id", it).commit()
-    }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val uploads = Mutex()
-    private var binding: PushRegistrationBinding? = null
+    private val state = PushInstallationState(File(app.noBackupFilesDir, "push-installation.properties"))
     private val receipts = PrivatePushReceiptStore(File(app.noBackupFilesDir, "push-receipts"))
-    private val coordinator = PushReminderCoordinator(sessions, { binding },
-        receipts, renderer)
-
-    /** Retires local notification state as part of the account cleanup transaction. */
-    fun clearAccount(uid: String) = synchronized(StorageSession.lock) {
-        if (binding?.session?.uid == uid) binding = null
-        renderer.cancelAccountReminders(uid)
-        receipts.clearAccount(uid)
-    }
+    private val registrations = PushRegistrationLifecycle(sessions, state, FirebasePushTransport(), renderer::isPermitted)
+    private val coordinator = PushReminderCoordinator(sessions, registrations::currentBinding, receipts, renderer)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val refreshes = Channel<Unit>(Channel.CONFLATED)
 
     init {
         scope.launch {
-            sessions.observeSession().collectLatest { session ->
-                synchronized(StorageSession.lock) {
-                    val previous = binding
-                    if (previous != null && previous.session != session) {
-                        binding = null
-                        previous.session.uid?.let(renderer::cancelAccountReminders)
-                    }
+            for (request in refreshes) {
+                try {
+                    registrations.refresh()
+                } catch (_: CancellationException) {
+                    // Firebase may cancel an individual task while the worker is still healthy.
+                    currentCoroutineContext().ensureActive()
+                } catch (_: Exception) {
+                    // Offline revocation or registration remains retryable on the next wake-up.
                 }
-                register()
             }
+        }
+        scope.launch { sessions.observeSession().collect { refresh() } }
+    }
+
+    companion object {
+        /** Honors an existing push installation even if this build could not start the optional runtime. */
+        fun clearLocalAccount(context: Context, uid: String) = synchronized(StorageSession.lock) {
+            val app = context.applicationContext
+            val installation = File(app.noBackupFilesDir, "push-installation.properties")
+            val receipts = File(app.noBackupFilesDir, "push-receipts")
+            if (!installation.exists() && !receipts.exists()) return@synchronized
+            PushInstallationState(installation).retire(uid)
+            AndroidPushReminderRenderer(app).cancelAccountReminders(uid)
+            PrivatePushReceiptStore(receipts).clearAccount(uid)
         }
     }
 
-    /** Refreshes token and permission data on foreground return or token rotation. */
-    fun refresh() { scope.launch { register() } }
+    /** Starts best-effort owner-authenticated deletion before the Firebase credentials are removed. */
+    suspend fun beforeSdkSignOut(uid: String) = registrations.beforeSignOut(uid)
 
-    /** The coordinator rejects messages whose exact active registration cannot be proven. */
-    fun receive(data: Map<String, String>) { coordinator.handle(data) }
+    /** Invalidates the exact binding and queues a retry for pending device-token retirement. */
+    fun clearAccount(uid: String) {
+        clearLocalAccount(app, uid)
+        refresh()
+    }
 
-    /** Uploads one owner-scoped registration and rechecks the session before enabling display. */
-    private suspend fun register() = uploads.withLock {
-        val session = sessions.currentSession()
-        val uid = session.uid ?: return@withLock
-        val auth = FirebaseAuth.getInstance()
-        if (auth.currentUser?.uid != uid) return@withLock
-        val devices = FirebaseFirestore.getInstance().collection("pushRegistrations")
-            .document(uid).collection("devices")
-        val device = devices.document(installation)
+    /** Coalesces foreground, auth-transition and token-rotation events behind a single worker. */
+    fun refresh() { refreshes.trySend(Unit) }
+
+    /** Cold delivery follows normal account cleanup and auth restoration before reading a saved binding. */
+    suspend fun receive(data: Map<String, String>) {
         try {
-            if (!renderer.isPermitted()) {
-                synchronized(StorageSession.lock) { if (binding?.session == session) binding = null }
-                device.delete().await()
-                return@withLock
-            }
-            val token = FirebaseMessaging.getInstance().token.await()
-            val candidate = synchronized(StorageSession.lock) {
-                if (!sessions.isSessionValid(session)) return@withLock
-                binding?.takeIf { it.session == session }
-                    ?: PushRegistrationBinding(session, UUID.randomUUID().toString())
-            }
-            device.set(mapOf("accountUid" to uid, "bindingId" to candidate.bindingId,
-                "token" to token, "enabled" to true, "updatedAt" to FieldValue.serverTimestamp())).await()
-            synchronized(StorageSession.lock) {
-                if (sessions.isSessionValid(session) && auth.currentUser?.uid == uid) binding = candidate
-            }
+            val restored = withTimeoutOrNull(5_000) { restoreSession() }
+            if (restored != null) coordinator.handle(data)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // Keep the normal app flow available. The next foreground refresh can retry.
+            // A failing restore cannot establish identity for a reminder.
+        } finally {
+            refresh()
         }
     }
+}
+
+/** Keeps Firebase SDK calls behind the production registration lifecycle's test boundary. */
+private class FirebasePushTransport : PushRegistrationTransport {
+    /** Returns the currently authenticated Firebase owner. */
+    override fun uid(): String? = FirebaseAuth.getInstance().currentUser?.uid
+
+    /** Invalidates the old token; auto-init is disabled so a signed-out app stays unregistered. */
+    override suspend fun revokeToken() { FirebaseMessaging.getInstance().deleteToken().await() }
+
+    /** Retrieves the token issued to this installation. */
+    override suspend fun token(): String = FirebaseMessaging.getInstance().token.await()
+
+    /** Stores only the routing data needed by the scheduled sender. */
+    override fun register(uid: String, installation: String, bindingId: String, token: String) =
+        device(uid, installation).set(mapOf("accountUid" to uid, "bindingId" to bindingId,
+            "token" to token, "enabled" to true, "updatedAt" to FieldValue.serverTimestamp())).asDeferred()
+
+    /** Deletes the former owner's device document while their credentials remain available. */
+    override fun unregister(uid: String, installation: String) = device(uid, installation).delete().asDeferred()
+
+    /** Uses the same private, owner-scoped path for registration and retirement. */
+    private fun device(uid: String, installation: String) = FirebaseFirestore.getInstance()
+        .collection("pushRegistrations").document(uid).collection("devices").document(installation)
 }

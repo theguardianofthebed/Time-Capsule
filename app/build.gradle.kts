@@ -1,3 +1,5 @@
+import groovy.json.JsonSlurper
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.google.services) apply false
@@ -14,8 +16,32 @@ val hasReleaseGoogleServices = file("src/release/google-services.json").exists()
 val hasValidReleaseConfig = hasRootGoogleServices || hasReleaseGoogleServices
 val hasValidDebugConfig = hasRootGoogleServices || hasDebugGoogleServices
 val enableCloudPush = providers.gradleProperty("enableCloudPush").orNull == "true"
-require(!enableCloudPush || hasValidDebugConfig) {
-    "enableCloudPush requires Android configuration for the team's Firebase test project."
+val approvedPushTestProjectId = providers.gradleProperty("approvedPushTestProjectId").orNull.orEmpty()
+if (enableCloudPush) {
+    require(approvedPushTestProjectId.matches(Regex("[a-z][a-z0-9-]{4,28}[a-z0-9]"))) {
+        "Set approvedPushTestProjectId to the team-approved Firebase test project ID."
+    }
+    val expectedProjectId = approvedPushTestProjectId
+    // Select the same variant-specific file as google-services, falling back to the root.
+    for (variant in listOf("debug", "release")) {
+        val suffix = variant.replaceFirstChar { it.uppercase() }
+        val variantConfig = file("src/$variant/google-services.json")
+        val rootConfig = file("google-services.json")
+        val checkProject = tasks.register("validate${suffix}PushProject") {
+            inputs.files(variantConfig, rootConfig)
+            inputs.property("expectedProjectId", expectedProjectId)
+            doLast {
+                val selected = if (variantConfig.isFile) variantConfig else rootConfig
+                require(selected.isFile) { "Cloud push requires Firebase configuration for $variant." }
+                val config = JsonSlurper().parse(selected) as? Map<*, *>
+                val info = config?.get("project_info") as? Map<*, *>
+                require(info?.get("project_id") == expectedProjectId) {
+                    "The $variant Firebase project does not match approvedPushTestProjectId."
+                }
+            }
+        }
+        tasks.matching { it.name == "pre${suffix}Build" }.configureEach { dependsOn(checkProject) }
+    }
 }
 
 if (hasValidReleaseConfig || hasValidDebugConfig) {
@@ -60,6 +86,7 @@ android {
 
     defaultConfig {
         buildConfigField("boolean", "CLOUD_PUSH_ENABLED", enableCloudPush.toString())
+        buildConfigField("String", "APPROVED_PUSH_PROJECT_ID", if (enableCloudPush) "\"$approvedPushTestProjectId\"" else "\"\"")
         applicationId = "com.example.timecapsule"
         minSdk = 26
         targetSdk = 37
@@ -119,6 +146,7 @@ dependencies {
 
     // DataStore Preferences
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.exifinterface)
 
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.18.1")
