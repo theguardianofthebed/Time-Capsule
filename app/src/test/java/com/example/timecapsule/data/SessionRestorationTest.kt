@@ -38,6 +38,29 @@ class FakeFirestoreAdapterForSession : FirestoreAdapter {
 
 class SessionRestorationTest {
 
+    /** The retired identity still owns the SDK credentials during unregister; offline failure allows logout. */
+    @Test fun offlinePushRetirementPreservesCredentialOrderingAndLocalCleanup() = runBlocking {
+        val auth = FakeAuthAdapterWithActiveUid("former")
+        val tracker = DefaultSessionTracker()
+        val observed = mutableListOf<String>()
+        val manager = AccountSessionManager(auth, FakeFirestoreAdapterForSession(), tracker,
+            onAccountCleared = { uid ->
+                assertNull(auth.activeUid())
+                observed += "cleaned $uid"
+                OperationResult.Success(Unit)
+            },
+            beforeSdkSignOut = { uid ->
+                assertEquals(uid, auth.activeUid())
+                assertNull(tracker.currentSession().uid)
+                observed += "unregister $uid"
+                throw java.io.IOException("offline")
+            })
+        manager.restoreSessionIfAuthenticated()
+        assertTrue(manager.signOut() is OperationResult.Success)
+        assertEquals(listOf("unregister former", "cleaned former"), observed)
+        assertNull(manager.restoreSessionIfAuthenticated())
+    }
+
     /** Repeated foreground authentication checks preserve active work's generation evidence. */
     @Test fun repeatedRestorationDoesNotCreateNewSession() = runBlocking {
         val tracker = DefaultSessionTracker()

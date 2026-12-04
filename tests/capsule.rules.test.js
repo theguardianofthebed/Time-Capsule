@@ -18,6 +18,7 @@ import {
 
 import {
     collection,
+    deleteDoc,
     doc,
     getDoc,
     getDocs,
@@ -815,5 +816,28 @@ describe("Capsule Storage security rules", () => {
         await assertFails(
             uploadBytes(photoRef, imageData, { contentType: "image/jpeg" })
         );
+    });
+});
+
+/** Checks that client accounts can retire only their own private installation registrations. */
+describe("Push registrations and delivery receipts", () => {
+    it("allows owner refresh and removal and keeps tokens and receipts private", async () => {
+        const owner = testEnv.authenticatedContext(recipientUid).firestore();
+        const other = testEnv.authenticatedContext(senderUid).firestore();
+        const path = `pushRegistrations/${recipientUid}/devices/install`;
+        const registration = { accountUid: recipientUid, bindingId: "binding", token: "test-token",
+            enabled: true, updatedAt: serverTimestamp() };
+        await assertSucceeds(setDoc(doc(owner, path), registration));
+        await assertSucceeds(updateDoc(doc(owner, path), { token: "updated", updatedAt: serverTimestamp() }));
+        await assertFails(getDoc(doc(owner, path)));
+        await assertFails(getDoc(doc(other, path)));
+        await assertFails(setDoc(doc(other, path), registration));
+        await assertFails(deleteDoc(doc(other, path)));
+        await assertFails(setDoc(doc(owner, path), { ...registration, accountUid: senderUid }));
+        await assertFails(setDoc(doc(owner, path), { ...registration, updatedAt: Timestamp.fromMillis(0) }));
+        const receipt = doc(owner, "pushDeliveryReceipts", "test-event");
+        await assertFails(getDoc(receipt));
+        await assertFails(setDoc(receipt, { accepted: true }));
+        await assertSucceeds(deleteDoc(doc(owner, path)));
     });
 });

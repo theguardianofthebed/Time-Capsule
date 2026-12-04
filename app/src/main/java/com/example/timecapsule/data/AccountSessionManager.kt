@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,7 +32,8 @@ class AccountSessionManager(
     private val isCleanupPending: () -> Boolean = { false },
     private val markCleanupPending: (suspend (String) -> Unit)? = null,
     private val getPendingCleanupUid: () -> String = { "" },
-    private val storageDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val storageDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val beforeSdkSignOut: suspend (String) -> Unit = {}
 ) {
 
     private val authMutex = Mutex()
@@ -305,7 +307,16 @@ class AccountSessionManager(
     }
 
     /** The SDK can swallow a sign-out error. Keep its obligation until credentials are gone. */
-    private fun signOutConfirmed(): Boolean {
+    private suspend fun signOutConfirmed(): Boolean {
+        // Optional remote registration removal gets the old credentials only during this window.
+        // The durable account-cleanup obligation covers offline or interrupted retirement.
+        try {
+            authAdapter.activeUid()?.let { beforeSdkSignOut(it) }
+        } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive()
+        } catch (_: Exception) {
+            // A push transport error must not trap a user in an authenticated session.
+        }
         return try {
             authAdapter.signOut()
             authAdapter.activeUid() == null

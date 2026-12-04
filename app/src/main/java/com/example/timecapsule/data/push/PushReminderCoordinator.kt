@@ -6,7 +6,7 @@ import com.example.timecapsule.domain.model.PushReminderEvent
 import java.time.Instant
 
 /**
- * Transport-independent reminder gate, intentionally not wired to FCM or the application yet.
+ * Validates reminder events received from FCM before attempting a generic notification.
  * A reminder never calls an unlock API or borrows #19's confirmed-unlock display semantics.
  * Production binding updates must use the same session lock as account transitions.
  * The binding provider is a read-only snapshot lookup. It and the renderer must never

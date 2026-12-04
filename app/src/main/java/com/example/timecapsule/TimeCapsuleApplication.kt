@@ -24,6 +24,7 @@ import com.example.timecapsule.data.publication.CapsulePublicationCoordinator
 import com.example.timecapsule.data.publication.FrozenOperationJournal
 import com.example.timecapsule.data.publication.OriginalPublicationMedia
 import com.example.timecapsule.data.publication.PrivatePublicationDrafts
+import com.example.timecapsule.data.push.PushReminderRuntime
 import com.example.timecapsule.data.recovery.ForegroundRecoveryCoordinator
 import com.example.timecapsule.data.session.DefaultSessionTracker
 import com.google.firebase.auth.FirebaseAuth
@@ -40,6 +41,9 @@ class TimeCapsuleApplication : Application() {
 
     @Volatile
     var container: AppDependencyContainer? = null
+        private set
+    @Volatile
+    var pushReminders: PushReminderRuntime? = null
         private set
 
     override fun onCreate() {
@@ -69,26 +73,45 @@ class TimeCapsuleApplication : Application() {
         }
 
         val isDebug = BuildConfig.DEBUG
-        if (isDebug) {
+        if (isDebug && !BuildConfig.CLOUD_PUSH_ENABLED) {
             val emulatorInitialized = FirebaseConfig.setupDebugEmulatorConnection(targetContext, true)
             if (!emulatorInitialized) {
                 container = null
                 return false
             }
         } else {
-            if (!FirebaseConfig.isFirebaseAvailable(targetContext)) {
+            if (!FirebaseConfig.isFirebaseAvailable(targetContext) ||
+                (BuildConfig.CLOUD_PUSH_ENABLED && !FirebaseConfig.isApprovedPushProject(BuildConfig.APPROVED_PUSH_PROJECT_ID))
+            ) {
                 container = null
                 return false
             }
         }
 
-        return try {
-            container = createContainer(targetContext)
-            true
+        val created = try {
+            createContainer(targetContext)
         } catch (_: Exception) {
-            container = null
-            false
+            return false
         }
+        installContainer(created) {
+            if (BuildConfig.CLOUD_PUSH_ENABLED) {
+                PushReminderRuntime(
+                    targetContext, created.sessionTracker,
+                    created.accountSessionManager::restoreSessionIfAuthenticated
+                )
+            } else null
+        }
+        return true
+    }
+
+    /** Publishes the verified core dependencies even when optional messaging cannot start. */
+    internal fun installContainer(created: AppDependencyContainer, createPush: () -> PushReminderRuntime?) {
+        pushReminders = try {
+            createPush()
+        } catch (_: Exception) {
+            null
+        }
+        container = created
     }
 
     /** Creates the process-wide [AppDependencyContainer] with application context dependencies. */
@@ -130,6 +153,12 @@ class TimeCapsuleApplication : Application() {
         val cameraStagingDir = File(context.cacheDir, "camera_staging")
 
         val accountCleanupOrchestrator = AccountCleanupOrchestrator(
+            clearPushReminders = { uid ->
+                val runtime = pushReminders
+                if (runtime != null) runtime.clearAccount(uid)
+                else PushReminderRuntime.clearLocalAccount(context, uid)
+            },
+            beforeSdkSignOut = { uid -> pushReminders?.beforeSdkSignOut(uid) },
             retentionAdapter = retentionAdapter,
             journal = operationJournal,
             originalPhotoStore = originalPhotoStore,

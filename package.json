@@ -8,7 +8,7 @@
     "test": "tests"
   },
   "scripts": {
-    "test": "vitest run"
+    "test": "node --test tests/push-dispatch.node.js && vitest run"
   },
   "repository": {
     "type": "git",

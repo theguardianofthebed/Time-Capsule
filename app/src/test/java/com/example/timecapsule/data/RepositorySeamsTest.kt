@@ -1,5 +1,6 @@
 package com.example.timecapsule.data
 
+import com.example.timecapsule.TimeCapsuleApplication
 import com.example.timecapsule.data.adapter.AuthAdapter
 import com.example.timecapsule.data.adapter.FirestoreAdapter
 import com.example.timecapsule.data.adapter.LocalRetentionAdapter
@@ -25,6 +26,8 @@ import com.example.timecapsule.domain.model.SpotifyTrack
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.domain.session.SessionSnapshot
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -223,6 +226,16 @@ class RepositorySeamsTest {
         repository = repository,
         accountSessionManager = accountSessionManager
     )
+
+    /** An unavailable messaging SDK must leave the same core container available to activities. */
+    @Test fun pushStartupFailurePreservesCoreContainer() {
+        val app = TimeCapsuleApplication()
+        app.installContainer(container) { throw IllegalStateException("Messaging unavailable") }
+
+        assertNull(app.pushReminders)
+        assertSame(container, app.container)
+        assertTrue(app.initializeFirebaseAndContainer())
+    }
 
     @Test
     fun unauthenticatedOperationsReturnDenied() = runBlocking {

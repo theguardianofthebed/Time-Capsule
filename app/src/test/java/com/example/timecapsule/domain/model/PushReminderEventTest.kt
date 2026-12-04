@@ -72,6 +72,11 @@ class PushReminderEventTest {
         assertNull(PushReminderEvent.parse(payload() + ("expiresAt" to "2026-11-27T00:00:00Z")))
     }
 
+    /** A message cannot remain displayable after its deduplication record may be pruned. */
+    @Test fun rejectsLongerThanServerLifetime() {
+        assertNull(PushReminderEvent.parse(payload() + ("expiresAt" to "2026-11-29T00:00:00.001Z")))
+    }
+
     /** Map iteration order does not change an accepted event's fingerprint. */
     @Test fun fingerprintIgnoresMapOrder() {
         assertEquals(PushReminderEvent.parse(payload())!!.fingerprint(),

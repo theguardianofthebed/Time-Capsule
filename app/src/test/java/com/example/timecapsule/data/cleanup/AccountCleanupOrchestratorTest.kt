@@ -108,6 +108,25 @@ class AccountCleanupOrchestratorTest {
         )
     }
 
+    /** Both notification paths are attempted, and a failed push purge must be retried. */
+    @Test fun pushFailureStillInvalidatesUnlockAlertsAndKeepsPendingCleanup() = runBlocking {
+        var failPushCleanup = true
+        val cleanup = AccountCleanupOrchestrator(
+            retentionAdapter = retentionAdapter,
+            noBackupDir = noBackupDir,
+            unlockNotificationCoordinator = unlockNotificationCoordinator,
+            clearPushReminders = { if (failPushCleanup) throw IOException("Storage unavailable") }
+        )
+        val uid = "former-account"
+        assertTrue(cleanup.cleanupAccount(uid) is OperationResult.Unavailable)
+        assertEquals(listOf(uid), fakeNotificationAdapter.canceledAccounts)
+        assertEquals(uid, cleanup.getPendingCleanupUid())
+
+        failPushCleanup = false
+        assertTrue(cleanup.cleanupAccount(uid) is OperationResult.Success)
+        assertFalse(cleanup.hasPendingCleanup())
+    }
+
     @After
     fun tearDown() {
         temporaryFolder.delete()
