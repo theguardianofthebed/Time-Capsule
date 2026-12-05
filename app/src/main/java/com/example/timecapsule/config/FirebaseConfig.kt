@@ -20,6 +20,11 @@ object FirebaseConfig {
     const val AUTH_PORT = 9099
     const val FIRESTORE_PORT = 8080
     const val STORAGE_PORT = 9199
+    const val FUNCTIONS_PORT = 5001
+
+    /** Host actually selected for debug Auth, including USB reverse forwarding on phones. */
+    var emulatorHost: String? = null
+        private set
 
     /**
      * Flag indicating whether local emulator mode is active.
@@ -125,6 +130,7 @@ object FirebaseConfig {
         auth.useEmulator(host, AUTH_PORT)
         firestore.useEmulator(host, FIRESTORE_PORT)
         storage.useEmulator(host, STORAGE_PORT)
+        emulatorHost = host
         isEmulatorMode = true
     }
 
@@ -138,6 +144,7 @@ object FirebaseConfig {
     ) {
         auth.useEmulator(host, AUTH_PORT)
         firestore.useEmulator(host, FIRESTORE_PORT)
+        emulatorHost = host
         isEmulatorMode = true
     }
 
@@ -157,5 +164,6 @@ object FirebaseConfig {
     internal fun resetEmulatorModeForTesting() {
         isEmulatorMode = false
         configuredFirestore = null
+        emulatorHost = null
     }
 }

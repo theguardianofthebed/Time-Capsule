@@ -157,6 +157,7 @@ class TimeCapsuleApplication : Application() {
                 backend = FirestoreCapsulePublication(firestore, FirebaseAuth.getInstance()),
                 media = OriginalPublicationMedia(photoUploads),
                 session = sessionTracker::currentSession,
+                senderDisplayName = authAdapter::activeDisplayName,
                 drafts = PrivatePublicationDrafts(
                     originalPhotoStore,
                     photoDraftJournal

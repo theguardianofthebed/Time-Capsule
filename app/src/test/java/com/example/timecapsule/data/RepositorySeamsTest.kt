@@ -21,6 +21,7 @@ import com.example.timecapsule.domain.model.LockMode
 import com.example.timecapsule.domain.model.ProtectedCapsuleContent
 import com.example.timecapsule.domain.model.RecipientProfile
 import com.example.timecapsule.domain.model.SendStatus
+import com.example.timecapsule.domain.model.SpotifyTrack
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.domain.session.SessionSnapshot
 import kotlinx.coroutines.runBlocking
@@ -158,7 +159,8 @@ class FakeLocalRetentionAdapter : LocalRetentionAdapter {
         createdAt: Instant?,
         unlockAt: Instant?,
         creationZone: String?,
-        location: LocationTarget?
+        location: LocationTarget?,
+        spotifyTrack: SpotifyTrack?
     ): OperationResult<Unit> {
         val uid = targetSession.uid ?: ""
         val key = "$uid:$capsuleId"
@@ -168,7 +170,8 @@ class FakeLocalRetentionAdapter : LocalRetentionAdapter {
             text = text,
             photoBytes = photoBytes,
             photoFormat = photoFormat,
-            verifiedUnlockedAt = verifiedUnlockedAt
+            verifiedUnlockedAt = verifiedUnlockedAt,
+            spotifyTrack = spotifyTrack
         )
         return OperationResult.Success(Unit)
     }

@@ -20,6 +20,7 @@ import com.example.timecapsule.domain.model.OriginalPhotoFormat
 import com.example.timecapsule.domain.model.ProtectedCapsuleContent
 import com.example.timecapsule.domain.model.RecipientProfile
 import com.example.timecapsule.domain.model.RecipientUnlockRequirements
+import com.example.timecapsule.domain.model.SpotifyTrack
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.domain.session.SessionSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
@@ -104,12 +105,13 @@ class StorageRaceRegressionTest {
                 createdAt: Instant?,
                 unlockAt: Instant?,
                 creationZone: String?,
-                location: LocationTarget?
+                location: LocationTarget?,
+                spotifyTrack: SpotifyTrack?
             ): OperationResult<Unit> {
                 gate.await()
                 return retentionAdapter.saveRetainedContent(
                     targetSession, capsuleId, verifiedUnlockedAt, text, photoBytes, photoFormat,
-                    title, lockMode, senderUid, recipientUid, senderDisplayName, recipientDisplayName, createdAt, unlockAt, creationZone, location
+                    title, lockMode, senderUid, recipientUid, senderDisplayName, recipientDisplayName, createdAt, unlockAt, creationZone, location, spotifyTrack
                 )
             }
         }

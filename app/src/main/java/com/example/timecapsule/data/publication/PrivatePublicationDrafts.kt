@@ -46,7 +46,15 @@ class PrivatePublicationDrafts(
             val locName = lockLocation?.let {
                 String.format(Locale.US, "%.4f, %.4f", it.latitude, it.longitude)
             }
-            val candidate = PhotoDraftRecord(newId, operation.title ?: "", operation.text, copy, lockLocation, locName)
+            val candidate = PhotoDraftRecord(
+                newId,
+                operation.title ?: "",
+                operation.text,
+                copy,
+                lockLocation,
+                locName,
+                operation.spotifyTrack
+            )
             val saved = try {
                 drafts.replaceIfCurrent(session, operation.senderUid, operation.capsuleId, candidate)
             } catch (cancelled: CancellationException) {
@@ -104,6 +112,8 @@ class PrivatePublicationDrafts(
             saved.photo?.let { originals.file(it).toURI().toString() }, updatedLock,
             title = saved.title.ifBlank { null }, isRecipientConfirmed = false,
             locationName = locationName,
-            originalPhoto = saved.photo, creationZone = operation.creationZone)
+            originalPhoto = saved.photo,
+            creationZone = operation.creationZone,
+            spotifyTrack = saved.spotifyTrack)
     }
 }

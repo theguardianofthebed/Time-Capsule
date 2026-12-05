@@ -1290,9 +1290,13 @@ User J confirmed task ownership and implementation review. Personal reflections,
 
 User J confirmed task ownership and implementation review. Personal reflections, teammate PR review by User G, manual device testing, and human merge into `main` remain for the students to complete.
 
+## 4 December 2026 · User J’s review of reminder and Spotify PRs
 
+User J owns this correction pass. The android studio agent split the reminder registration,
+dispatcher and cleanup work and the Spotify publication, lookup and UI work into separate
+reviews. The fixes integrate the camera and recovery changes on `main` at `6136fba`.
+The branch handoffs record the checks run, their limits and the remaining device work.
+Gemini’s final check, the independent teammate review, and User J’s own reflection are pending.
 
-
-
-
-
+- [Reminder corrections and verification in PR #55](https://github.com/theguardianofthebed/Time-Capsule/pull/55)
+- [Spotify corrections and verification in PR #56](https://github.com/theguardianofthebed/Time-Capsule/pull/56)

@@ -101,6 +101,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.kotlinx.coroutines.play.services)
 
+    implementation(libs.coil)
+
     // Firebase platform BoM and main modules
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)

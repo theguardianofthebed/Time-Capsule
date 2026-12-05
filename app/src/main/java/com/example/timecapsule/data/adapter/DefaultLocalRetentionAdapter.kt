@@ -1,12 +1,16 @@
 package com.example.timecapsule.data.adapter
 
 import com.example.timecapsule.data.media.AndroidOriginalImageProbe
+import com.example.timecapsule.data.readSpotifyTrack
+import com.example.timecapsule.data.writeSpotifyTrack
 import com.example.timecapsule.data.session.StorageSession
 import com.example.timecapsule.domain.model.LockMode
 import com.example.timecapsule.domain.model.OriginalPhotoFormat
 import com.example.timecapsule.domain.model.OriginalPhotoLimits
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.domain.session.SessionSnapshot
+import com.example.timecapsule.domain.model.SpotifyTrack
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -35,6 +39,8 @@ class DefaultLocalRetentionAdapter(
         private const val MARKER_VERSION = "3"
         private const val MARKER_FILE_NAME = "verified-marker.properties"
         private const val TEXT_FILE_NAME = "content.text"
+        private const val TRACK_FILE_NAME = "content.spotify"
+        private const val MAX_TRACK_FILE_BYTES = 32768L
         private const val PHOTO_FILE_NAME = "content.photo"
     }
 
@@ -96,6 +102,7 @@ class DefaultLocalRetentionAdapter(
                     setProperty("contentCommitted", if (existingCommitted) "true" else "false")
                     setProperty("hasText", finalHasText.toString())
                     setProperty("hasPhoto", finalHasPhoto.toString())
+                    existingProperties.getProperty("trackSha256")?.let { setProperty("trackSha256", it) }
                     existingProperties.getProperty("photoSha256")?.let { setProperty("photoSha256", it) }
                     existingProperties.getProperty("photoFormat")?.let { setProperty("photoFormat", it) }
                     val target = location ?: existingProperties.readLocation()
@@ -163,7 +170,8 @@ class DefaultLocalRetentionAdapter(
         createdAt: Instant?,
         unlockAt: Instant?,
         creationZone: String?,
-        location: LocationTarget?
+        location: LocationTarget?,
+        spotifyTrack: SpotifyTrack?
     ): OperationResult<Unit> = withContext(Dispatchers.IO) {
         val cleanUid = (targetSession.uid ?: "").trim()
         val cleanCapsuleId = capsuleId.trim()
@@ -233,6 +241,20 @@ class DefaultLocalRetentionAdapter(
                 if (photoBytes == null) Files.deleteIfExists(photoFile.toPath())
                 else writeAtomic(photoFile, photoBytes)
 
+                val trackFile = File(directory, TRACK_FILE_NAME)
+                val trackDigest = if (spotifyTrack == null) {
+                    Files.deleteIfExists(trackFile.toPath())
+                    null
+                } else {
+                    val fields = Properties().apply { writeSpotifyTrack(spotifyTrack) }
+                    val bytes = ByteArrayOutputStream().use { output ->
+                        fields.store(output, null)
+                        output.toByteArray()
+                    }
+                    writeAtomic(trackFile, bytes)
+                    sha256(bytes)
+                }
+
                 // 3. Publish complete-content authorization only AFTER files are written
                 val properties = Properties().apply {
                     setProperty("version", MARKER_VERSION)
@@ -242,6 +264,7 @@ class DefaultLocalRetentionAdapter(
                     setProperty("contentCommitted", "true")
                     setProperty("hasText", (retainedText != null).toString())
                     setProperty("hasPhoto", (photoBytes != null).toString())
+                    trackDigest?.let { setProperty("trackSha256", it) }
                     photoBytes?.let { setProperty("photoSha256", sha256(it)) }
                     photoFormat?.let { setProperty("photoFormat", it.name) }
                     senderUid?.takeIf { it.isNotBlank() }?.let { setProperty("senderUid", it) }
@@ -468,6 +491,18 @@ class DefaultLocalRetentionAdapter(
                 bytes
             } else null
 
+            val track = properties.getProperty("trackSha256")?.let { digest ->
+                val file = File(directory, TRACK_FILE_NAME)
+                if (!file.isFile || file.length() !in 1L..MAX_TRACK_FILE_BYTES) {
+                    return OperationResult.Unavailable("Retained song information is missing.")
+                }
+                val bytes = file.readBytes()
+                if (sha256(bytes) != digest) {
+                    return OperationResult.Unavailable("Retained song integrity could not be verified.")
+                }
+                val fields = Properties().apply { bytes.inputStream().use { load(it) } }
+                fields.readSpotifyTrack() ?: return OperationResult.Unavailable("Retained song is incomplete.")
+            }
             return OperationResult.Success(
                 RetainedContent(
                     uid = cleanUid,
@@ -475,7 +510,8 @@ class DefaultLocalRetentionAdapter(
                     text = textContent,
                     photoBytes = photoBytes,
                     photoFormat = photoFormat,
-                    verifiedUnlockedAt = verifiedUnlockedAt
+                    verifiedUnlockedAt = verifiedUnlockedAt,
+                    spotifyTrack = track
                 )
             )
         } catch (error: Exception) {
@@ -548,6 +584,8 @@ class DefaultLocalRetentionAdapter(
             val photoFile = File(directory, PHOTO_FILE_NAME)
 
             val textOk = !hasText || (textFile.exists() && textFile.length() > 0)
+            val trackOk = properties.getProperty("trackSha256") == null ||
+                File(directory, TRACK_FILE_NAME).let { it.isFile && it.length() in 1L..MAX_TRACK_FILE_BYTES }
             val photoOk = !hasPhoto || (photoFile.isFile && OriginalPhotoLimits.acceptsSize(photoFile.length()))
 
             return OperationResult.Success(
@@ -567,7 +605,7 @@ class DefaultLocalRetentionAdapter(
                     hasText = hasText,
                     hasPhoto = hasPhoto,
                     location = properties.readLocation(),
-                    isContentAvailable = isCommitted && (hasText || hasPhoto) && textOk && photoOk
+                    isContentAvailable = isCommitted && (hasText || hasPhoto) && textOk && photoOk && trackOk
                 )
             )
         } catch (error: Exception) {

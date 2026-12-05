@@ -1,8 +1,11 @@
 package com.example.timecapsule.data.media
 
+import com.example.timecapsule.data.readSpotifyTrack
+import com.example.timecapsule.data.writeSpotifyTrack
 import com.example.timecapsule.data.session.StorageSession
 import com.example.timecapsule.domain.model.OriginalPhotoFormat
 import com.example.timecapsule.domain.model.RetainedOriginalPhoto
+import com.example.timecapsule.domain.model.SpotifyTrack
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -19,7 +22,8 @@ data class PhotoDraftRecord(
     val text: String,
     val photo: RetainedOriginalPhoto?,
     val locationTarget: LocationTarget? = null,
-    val locationName: String? = null
+    val locationName: String? = null,
+    val spotifyTrack: SpotifyTrack? = null
 )
 
 /** Atomically replaces one UID-scoped draft record; callers serialize access and use I/O threads. */
@@ -54,6 +58,7 @@ open class PhotoDraftJournal(
             draft.locationName?.let {
                 setProperty("locName", it)
             }
+            draft.spotifyTrack?.let { writeSpotifyTrack(it) }
         }
         val temporary = File.createTempFile("draft-", ".partial", root)
         try {
@@ -98,8 +103,15 @@ open class PhotoDraftJournal(
         } else null
         val restoredName = if (locationTarget != null) locName else null
 
-        PhotoDraftRecord(id, properties.getProperty("title", ""),
-            properties.getProperty("text", ""), photo, locationTarget, restoredName)
+        PhotoDraftRecord(
+            id,
+            properties.getProperty("title", ""),
+            properties.getProperty("text", ""),
+            photo,
+            locationTarget,
+            restoredName,
+            properties.readSpotifyTrack()
+        )
     }
 
     /** Replaces only the expected old draft; an already-created replacement keeps all later edits. */

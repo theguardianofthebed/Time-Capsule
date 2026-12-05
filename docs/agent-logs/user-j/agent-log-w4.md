@@ -108,3 +108,12 @@ The unmodified eighth-review commit passed 463 JVM tests when rerun. Its Firesto
 - Added 2 new unit tests in `SystemCameraPhotoTest.kt`: `disposalAfterDurableJournalSavePreservesAdoptedPhotoForFreshViewModel` and `uriRevocationFailureDuringAccountCleanup_failsClosedAndKeepsPendingObligation`.
 - Automated verification: 494 JVM unit tests passed (`./gradlew :app:testDebugUnitTest`), debug APK assembled (`./gradlew :app:assembleDebug`), AndroidTest APK assembled (`./gradlew :app:assembleDebugAndroidTest`), lint clean (0 errors), readiness preflight valid (`py tools/check_readiness.py --manifest docs/agent-tools/dependencies.json --issue 52 --evidence docs/agent-tools/readiness-evidence-issue52.json` -> `PREFLIGHT_RECORD_VALID`), manifest valid (`py tools/check_readiness.py --validate-manifest` -> `MANIFEST_VALID`), 20 Python tests passed, `git diff --check` clean.
 - User J's personal review, manual physical device checks, and course submission remain pending student input. User G's independent review is pending.
+
+## 4 December · Correction pass for #49 and #53
+
+User J owned the review fixes. The android studio agent corrected reminder binding and retirement,
+the scheduled sender, protected song publication, offline song retention and delayed lookup handling.
+The respective PRs record executed checks separately from the pending real-device walkthroughs.
+Personal review and learning comments are pending User J’s input.
+
+[Reminder PR #55](https://github.com/theguardianofthebed/Time-Capsule/pull/55) · [Spotify PR #56](https://github.com/theguardianofthebed/Time-Capsule/pull/56)

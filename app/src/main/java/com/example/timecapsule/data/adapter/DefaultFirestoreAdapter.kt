@@ -17,6 +17,7 @@ import com.example.timecapsule.domain.model.QualificationFailureReason
 import com.example.timecapsule.domain.model.RecipientProfile
 import com.example.timecapsule.domain.model.RecipientUnlockRequirements
 import com.example.timecapsule.domain.model.SendStatus
+import com.example.timecapsule.domain.model.SpotifyTrack
 import com.example.timecapsule.domain.model.UnlockConfirmationKind
 import com.example.timecapsule.domain.model.UnlockVerificationOutcome
 import com.example.timecapsule.domain.result.OperationResult
@@ -385,6 +386,20 @@ class DefaultFirestoreAdapter(
 
             val text = doc.getString("text")
             val photoObjectPath = doc.getString("photoObjectPath")
+            val spotifyTrack = (doc.get("spotifyTrack") as? Map<*, *>)?.let { track ->
+                val id = track["id"] as? String
+                val name = track["name"] as? String
+                val artistNames = track["artistNames"] as? String
+
+                if (id == null || name == null || artistNames == null) return@let null
+                val artwork = (track["artworkUrl"] as? String)?.takeIf { SpotifyTrack.isValidArtworkUrl(it) }
+                try {
+                    SpotifyTrack(id, name, artistNames, artwork)
+                } catch (_: IllegalArgumentException) {
+                    // A malformed optional attachment must not hide a readable message or photo.
+                    null
+                }
+            }
             var photoBytes: ByteArray? = null
             var photoFormat: OriginalPhotoFormat? = null
 
@@ -414,7 +429,8 @@ class DefaultFirestoreAdapter(
                     text = text,
                     photoObjectPath = photoObjectPath,
                     photoBytes = photoBytes,
-                    photoFormat = photoFormat
+                    photoFormat = photoFormat,
+                    spotifyTrack = spotifyTrack
                 )
             )
         } catch (e: Exception) {

@@ -1,52 +1,54 @@
 package com.example.timecapsule.ui.draft
 
-import androidx.annotation.MainThread
 import android.content.Context
 import android.net.Uri
-import com.example.timecapsule.data.media.CameraStaging
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.CoroutineStart
-import com.example.timecapsule.data.session.StorageSession
+import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.timecapsule.R
-import com.example.timecapsule.data.media.InvalidOriginalPhotoException
-import com.example.timecapsule.data.media.PhotoDraftStorage
-import com.example.timecapsule.data.media.PhotoDraftRecord
-import com.example.timecapsule.domain.model.RetainedOriginalPhoto
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import java.io.File
-import java.io.IOException
 import com.example.timecapsule.data.AccountSessionManager
 import com.example.timecapsule.data.CapsuleRepository
+import com.example.timecapsule.data.SpotifyTrackLookup
+import com.example.timecapsule.data.media.CameraStaging
+import com.example.timecapsule.data.media.InvalidOriginalPhotoException
+import com.example.timecapsule.data.media.PhotoDraftRecord
+import com.example.timecapsule.data.media.PhotoDraftStorage
 import com.example.timecapsule.data.recovery.ForegroundRecoveryCoordinator
-import com.example.timecapsule.domain.model.PublicationPhase
-import com.example.timecapsule.domain.model.RecoveredPublication
+import com.example.timecapsule.data.session.StorageSession
 import com.example.timecapsule.domain.model.CapsuleDraft
 import com.example.timecapsule.domain.model.CapsuleLock
 import com.example.timecapsule.domain.model.LocationTarget
 import com.example.timecapsule.domain.model.LockMode
+import com.example.timecapsule.domain.model.PublicationPhase
 import com.example.timecapsule.domain.model.RecipientConfirmation
 import com.example.timecapsule.domain.model.RecipientProfile
+import com.example.timecapsule.domain.model.RecoveredPublication
+import com.example.timecapsule.domain.model.RetainedOriginalPhoto
+import com.example.timecapsule.domain.model.SpotifyTrack
 import com.example.timecapsule.domain.result.OperationResult
+import com.example.timecapsule.domain.result.PublicationFailure
 import com.example.timecapsule.domain.session.SessionSnapshot
+import java.io.File
+import java.io.IOException
 import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.time.ZoneId
-import com.example.timecapsule.domain.result.PublicationFailure
 
 /** Recipient target mode selection for S-05 recipient step. */
 enum class RecipientMode {
@@ -70,6 +72,10 @@ data class CapsuleDraftUiState(
     val capsuleId: String = UUID.randomUUID().toString(),
     val title: String = "",
     val text: String = "",
+    val spotifyTrack: SpotifyTrack? = null,
+    val spotifyUrl: String = "",
+    val spotifyLookupBusy: Boolean = false,
+    val spotifyError: String? = null,
     val localPhotoUri: String? = null,
     val photoName: String? = null,
     val photoSizeBytes: Long? = null,
@@ -122,13 +128,15 @@ data class PendingCameraRequest(
 class CapsuleDraftViewModel(
     private val accountSessionManager: AccountSessionManager,
     private var repository: CapsuleRepository? = null,
-    private var recoveryCoordinator: ForegroundRecoveryCoordinator? = null
+    private var recoveryCoordinator: ForegroundRecoveryCoordinator? = null,
+    private val spotifyLookup: suspend (String, String) -> SpotifyTrack = SpotifyTrackLookup()::lookup
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CapsuleDraftUiState())
     val uiState: StateFlow<CapsuleDraftUiState> = _uiState.asStateFlow()
 
     private var activeLookupToken: Long = 0L
+    private var spotifyLookupToken = 0L
     private var photoToken = 0L
     private var photoInput: PhotoDraftStorage? = null
     private val photoSaveMutex = Mutex()
@@ -180,6 +188,8 @@ class CapsuleDraftViewModel(
                             photoSizeBytes = record.photo?.sizeBytes,
                             locationTarget = record.locationTarget ?: state.locationTarget,
                             locationName = record.locationName ?: state.locationName,
+                            spotifyTrack = record.spotifyTrack,
+                            spotifyUrl = record.spotifyTrack?.let { "https://open.spotify.com/track/${it.id}" }.orEmpty(),
                             photoBusy = false
                         )
                     }
@@ -206,7 +216,7 @@ class CapsuleDraftViewModel(
             cameraLease?.session ?: return false
         }
         val record = PhotoDraftRecord(state.capsuleId, state.title, state.text, state.originalPhoto,
-            state.locationTarget, state.locationName)
+            state.locationTarget, state.locationName, state.spotifyTrack)
         fun current() = (camera == null || ownsCamera(camera)) && accountSessionManager.currentSession() == origin && observedSession == origin &&
             _uiState.value.capsuleId == record.capsuleId && _uiState.value.activeSessionUid == uid
         return try {
@@ -254,7 +264,7 @@ class CapsuleDraftViewModel(
         val state = _uiState.value
         val uid = state.activeSessionUid ?: return null
         val origin = observedSession
-        if (isCleared || !state.editable || state.photoBusy || pendingCameraRequest != null ||
+        if (isCleared || !state.editable || state.photoBusy || state.spotifyLookupBusy || pendingCameraRequest != null ||
             origin.uid != uid || origin != accountSessionManager.currentSession()) return null
         val id = UUID.randomUUID().toString()
         val lease = try {
@@ -359,7 +369,7 @@ class CapsuleDraftViewModel(
 
     /** Retains provider content asynchronously and ignores obsolete selections or accounts. */
     fun selectPhoto(input: PhotoDraftStorage, uri: String) {
-        if (!_uiState.value.editable || pendingCameraRequest != null) return
+        if (_uiState.value.spotifyLookupBusy || !_uiState.value.editable || pendingCameraRequest != null) return
         val state = _uiState.value
         val uid = state.activeSessionUid ?: return
         val storageSession = StorageSession(observedSession, accountSessionManager::currentSession)
@@ -398,7 +408,8 @@ class CapsuleDraftViewModel(
                 }
                 val latestState = _uiState.value
                 previousPhoto = latestState.originalPhoto
-                val record = PhotoDraftRecord(capsuleId, latestState.title, latestState.text, photo, latestState.locationTarget, latestState.locationName)
+                val record = PhotoDraftRecord(capsuleId, latestState.title, latestState.text, photo,
+                    latestState.locationTarget, latestState.locationName, latestState.spotifyTrack)
                 try {
                     input.save(adoptionSession, uid, record)
                 } catch (cancelled: CancellationException) {
@@ -418,7 +429,7 @@ class CapsuleDraftViewModel(
                     try {
                         val currentInJournal = input.restore(uid)
                         if (currentInJournal?.capsuleId == capsuleId && currentInJournal.photo == photo) {
-                            input.save(storageSession, uid, PhotoDraftRecord(capsuleId, latestState.title, latestState.text, previousPhoto, latestState.locationTarget, latestState.locationName))
+                            input.save(storageSession, uid, currentInJournal.copy(photo = previousPhoto))
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -561,6 +572,7 @@ class CapsuleDraftViewModel(
         photoToken++
         publicationToken++
         activeLookupToken++
+        spotifyLookupToken++
         if (target == null) {
             _uiState.value = CapsuleDraftUiState(activeSessionUid = session.uid)
             session.uid?.let { selectFutureMe(it) }
@@ -582,6 +594,72 @@ class CapsuleDraftViewModel(
     fun updateText(newText: String) {
         if (!_uiState.value.editable || pendingCameraRequest != null) return
         _uiState.update { it.copy(text = newText) }
+        persistPhotoDraft()
+    }
+
+
+    /** Updates the Spotify URL and invalidates any previous selection or lookup. */
+    fun updateSpotifyUrl(newUrl: String) {
+        val state = _uiState.value
+        if (!state.editable || state.photoBusy || state.spotifyUrl == newUrl) return
+        spotifyLookupToken++
+        _uiState.update {
+            it.copy(spotifyUrl = newUrl, spotifyTrack = null, spotifyLookupBusy = false, spotifyError = null)
+        }
+        // The journal stores a confirmed song only. Typing more characters does not change it.
+        if (state.spotifyTrack != null) persistPhotoDraft()
+    }
+
+    /** Queries the active Firebase project and attaches the result only to its originating draft. */
+    fun lookupSpotifyTrack() {
+        val state = _uiState.value
+        val session = observedSession
+        val uid = state.activeSessionUid ?: return
+        if (!state.editable || state.photoBusy || state.spotifyLookupBusy ||
+            session.uid != uid || accountSessionManager.currentSession() != session) return
+        val url = SpotifyTrackLookup.canonicalUrl(state.spotifyUrl)
+        if (url == null) {
+            _uiState.update { it.copy(spotifyError = "Paste a valid Spotify track link.") }
+            return
+        }
+
+        val token = ++spotifyLookupToken
+        fun current() = token == spotifyLookupToken && _uiState.value.capsuleId == state.capsuleId &&
+            observedSession == session && accountSessionManager.currentSession() == session
+        _uiState.update { it.copy(spotifyLookupBusy = true, spotifyError = null) }
+        viewModelScope.launch {
+            try {
+                val track = spotifyLookup(url, uid)
+                if (current()) {
+                    _uiState.update { it.copy(spotifyTrack = track, spotifyLookupBusy = false) }
+                    persistPhotoDraft()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (current()) _uiState.update {
+                    it.copy(spotifyLookupBusy = false,
+                        spotifyError = "Could not load this song. Check the link and connection, then retry.")
+                }
+            }
+        }
+    }
+
+    /** Removes the selected Spotify track from the draft. */
+    fun removeSpotifyTrack() {
+        if (!_uiState.value.editable || _uiState.value.photoBusy) return
+
+        spotifyLookupToken++
+
+        _uiState.update {
+            it.copy(
+                spotifyUrl = "",
+                spotifyTrack = null,
+                spotifyLookupBusy = false,
+                spotifyError = null
+            )
+        }
+
         persistPhotoDraft()
     }
 
@@ -631,7 +709,7 @@ class CapsuleDraftViewModel(
         if (!_uiState.value.editable) return
         val cleanUid = selfUid.trim()
         if (cleanUid.isBlank()) return
-        val selfProfile = RecipientProfile(uid = cleanUid, displayName = "Future Me ($cleanUid)")
+        val selfProfile = RecipientProfile(uid = cleanUid, displayName = "Future Me")
         _uiState.update {
             it.copy(
                 recipientMode = RecipientMode.FUTURE_ME,
@@ -813,6 +891,7 @@ class CapsuleDraftViewModel(
         }
         if (state.publicationPhase != null) return OperationResult.Success(Unit)
         if (state.photoBusy) return OperationResult.Invalid("Please wait for the photo to finish.")
+        if (state.spotifyLookupBusy) return OperationResult.Invalid("Please wait for the song lookup.")
         val hasText = state.text.isNotBlank()
         val hasPhoto = state.originalPhoto != null
         return if (hasText || hasPhoto) {
@@ -877,6 +956,7 @@ class CapsuleDraftViewModel(
             recipientDisplayName = state.resolvedProfile?.displayName,
             isRecipientConfirmed = state.isRecipientConfirmed,
             locationName = state.locationName,
+            spotifyTrack = state.spotifyTrack,
             originalPhoto = state.originalPhoto,
             creationZone = state.creationZone
         )
@@ -964,6 +1044,7 @@ class CapsuleDraftViewModel(
 
     /** Renders a frozen operation without revalidating an elapsed unlock time or restoring SENT text. */
     private fun applyRecovered(recovered: RecoveredPublication) {
+        spotifyLookupToken++
         endCamera()
         val operation = recovered.snapshot
         photoToken++
@@ -986,6 +1067,8 @@ class CapsuleDraftViewModel(
                     photoSizeBytes = null,
                     photoBusy = false,
                     locationName = null,
+                    spotifyTrack = null,
+                    spotifyUrl = "", spotifyError = null, spotifyLookupBusy = false,
                     publicationPhase = recovered.phase,
                     canAbandon = recovered.canAbandon,
                     canRetryUnchanged = recovered.canRetryUnchanged,
@@ -1021,6 +1104,8 @@ class CapsuleDraftViewModel(
                     creationZone = operation.creationZone,
                     locationTarget = operation.lock.location,
                     locationName = restoredLocationName,
+                    spotifyTrack = operation.spotifyTrack,
+                    spotifyUrl = "", spotifyError = null, spotifyLookupBusy = false,
                     publicationPhase = recovered.phase,
                     canAbandon = recovered.canAbandon,
                     canRetryUnchanged = recovered.canRetryUnchanged,
@@ -1028,9 +1113,7 @@ class CapsuleDraftViewModel(
                     publicationBusy = false,
                     recoveryBusy = false,
                     recoveryBlocked = false,
-                    publicationMessage = if (recovered.phase == PublicationPhase.SENT) R.string.publication_sent
-                        else if (recovered.canAbandon) R.string.publication_failed
-                        else R.string.publication_unknown
+                    publicationMessage = if (recovered.canAbandon) R.string.publication_failed else R.string.publication_unknown
                 )
             }
         }
@@ -1041,7 +1124,7 @@ class CapsuleDraftViewModel(
         val backend = repository ?: return
         val state = _uiState.value
         val uid = state.activeSessionUid ?: return
-        if (!state.editable || state.photoBusy || pendingCameraRequest != null || requestedId != null || observedSession != accountSessionManager.currentSession()) return
+        if (!state.editable || state.photoBusy || state.spotifyLookupBusy || pendingCameraRequest != null || requestedId != null || observedSession != accountSessionManager.currentSession()) return
         if (validateS05RecipientAndLocks() !is OperationResult.Success) {
             _uiState.update { it.copy(publicationMessage = R.string.publication_invalid) }
             return
@@ -1073,13 +1156,28 @@ class CapsuleDraftViewModel(
         val token = ++publicationToken
         photoToken++
         activeLookupToken++
+        spotifyLookupToken++
         val before = _uiState.value
         val hideContent = before.statusOnly || (before.resolvedProfile?.uid ?: before.recipientUidInput.trim()) == uid
         _uiState.update { state ->
-            val review = if (hideContent) state.copy(statusOnly = true, title = "", text = "",
-                originalPhoto = null, localPhotoUri = null, photoName = null, photoSizeBytes = null) else state
-            review.copy(publicationBusy = true, publicationPhase = PublicationPhase.PREPARED,
-                canAbandon = false, canRetryUnchanged = false, publicationFailure = null, publicationMessage = R.string.publication_sending)
+            val review = if (hideContent) state.copy(
+                statusOnly = true,
+                title = "",
+                text = "",
+                originalPhoto = null,
+                localPhotoUri = null,
+                photoName = null,
+                photoSizeBytes = null,
+                spotifyTrack = null, spotifyUrl = "", spotifyError = null, spotifyLookupBusy = false
+            ) else state
+            review.copy(
+                publicationBusy = true,
+                publicationPhase = PublicationPhase.PREPARED,
+                canAbandon = false,
+                canRetryUnchanged = false,
+                publicationFailure = null,
+                publicationMessage = R.string.publication_sending
+            )
         }
         viewModelScope.launch {
             try {
@@ -1094,8 +1192,15 @@ class CapsuleDraftViewModel(
                 if (!isCurrentPublication(uid, token, capturedSession)) return@launch
                 if (result is OperationResult.Success) {
                     _uiState.update { it.copy(
-                        publicationPhase = PublicationPhase.SENT, statusOnly = true, title = "", text = "", originalPhoto = null,
-                        localPhotoUri = null, photoName = null, photoSizeBytes = null,
+                        publicationPhase = PublicationPhase.SENT,
+                        statusOnly = true,
+                        title = "",
+                        text = "",
+                        originalPhoto = null,
+                        localPhotoUri = null,
+                        photoName = null,
+                        photoSizeBytes = null,
+                        spotifyTrack = null, spotifyUrl = "", spotifyError = null, spotifyLookupBusy = false,
                         publicationMessage = R.string.publication_sent) }
                 } else {
                     _uiState.update { it.copy(
@@ -1164,6 +1269,8 @@ class CapsuleDraftViewModel(
                         lockMode = draft.lock.mode, unlockAt = draft.lock.unlockAt,
                         creationZone = draft.creationZone,
                         locationTarget = draft.lock.location,
+                        spotifyTrack = draft.spotifyTrack,
+                        spotifyUrl = draft.spotifyTrack?.let { "https://open.spotify.com/track/${it.id}" }.orEmpty(),
                         publicationMessage = R.string.publication_replacement_ready)
                 } else {
                     _uiState.update { it.copy(publicationBusy = false, canAbandon = false,

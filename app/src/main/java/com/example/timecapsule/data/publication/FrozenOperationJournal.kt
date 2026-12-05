@@ -9,6 +9,8 @@ import com.example.timecapsule.domain.model.LockMode
 import com.example.timecapsule.domain.model.OriginalPhotoFormat
 import com.example.timecapsule.domain.model.PublicationPhase
 import com.example.timecapsule.domain.model.RetainedOriginalPhoto
+import com.example.timecapsule.data.readSpotifyTrack
+import com.example.timecapsule.data.writeSpotifyTrack
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -91,7 +93,9 @@ class FrozenOperationJournal(
             require(fields.required("senderUid") == uid)
             require(fields.required("capsuleId") == capsuleId)
             val isOpaque = fields.getProperty("isOpaque", "false").toBooleanStrict()
-            require(version == "1" || (isOpaque && version == "2")) { "Unsupported operation format." }
+            require(version == "1" || version == "2" || version == "3") {
+                "Unsupported operation format."
+            }
             if (isOpaque) {
                 val operation = FrozenCapsuleOperation.opaque(uid, capsuleId, fields.required("snapshotDigest"))
                 operation.verify()
@@ -127,7 +131,10 @@ class FrozenOperationJournal(
                 text, CapsuleLock(LockMode.valueOf(fields.required("lockMode")),
                     fields.getProperty("unlockAt")?.let(Instant::parse), location),
                 fields.required("creationZone"), photo, fields.required("snapshotDigest"),
-                isOpaque = false
+                isOpaque = false,
+                spotifyTrack = fields.readSpotifyTrack(),
+                senderDisplayName = fields.getProperty("senderDisplayName"),
+                recipientDisplayName = fields.getProperty("recipientDisplayName")
             )
             operation.verify()
             FrozenOperationRecord(operation, PublicationPhase.valueOf(fields.required("phase")),
@@ -192,8 +199,12 @@ class FrozenOperationJournal(
             } else {
                 val hadPhoto = record.hadPhoto || operation.photo != null
                 val opaqueOperation = FrozenCapsuleOperation.opaque(uid, operation.capsuleId, operation.snapshotDigest)
-                val opaqueRecord = record.copy(operation = opaqueOperation, hadPhoto = hadPhoto,
-                    replacementDraftId = null, replacementPrepared = false)
+                val opaqueRecord = record.copy(
+                    operation = opaqueOperation,
+                    hadPhoto = hadPhoto,
+                    replacementDraftId = null,
+                    replacementPrepared = false
+                )
                 saveOpaqueCompaction(opaqueRecord)
                 opaqueIds.add(operation.capsuleId)
             }
@@ -215,7 +226,15 @@ class FrozenOperationJournal(
     /** Encodes explicit versioned fields; provider URIs and server-generated timestamps are excluded. */
     private fun encode(record: FrozenOperationRecord): Properties = Properties().apply {
         val operation = record.operation
-        setProperty("version", if (operation.isOpaque) "2" else "1")
+        setProperty(
+            "version",
+            when {
+                operation.isOpaque -> "2"
+                operation.senderDisplayName != null || operation.recipientDisplayName != null -> "3"
+                operation.spotifyTrack != null -> "2"
+                else -> "1"
+            }
+        )
         if (operation.isOpaque) {
             setProperty("isOpaque", "true")
             setProperty("capsuleId", operation.capsuleId)
@@ -231,6 +250,8 @@ class FrozenOperationJournal(
         setProperty("capsuleId", operation.capsuleId)
         setProperty("senderUid", operation.senderUid)
         setProperty("recipientUid", operation.recipientUid)
+        operation.senderDisplayName?.let { setProperty("senderDisplayName", it) }
+        operation.recipientDisplayName?.let { setProperty("recipientDisplayName", it) }
         operation.title?.let { setProperty("title", it) }
         setProperty("text", operation.text)
         setProperty("creationZone", operation.creationZone)
@@ -254,6 +275,7 @@ class FrozenOperationJournal(
             setProperty("photoSize", it.sizeBytes.toString())
             setProperty("photoHash", it.sha256)
         }
+        operation.spotifyTrack?.let { writeSpotifyTrack(it) }
     }
 
     /** Rejects partial required records instead of guessing values during recovery. */
