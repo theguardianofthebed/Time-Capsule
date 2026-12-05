@@ -709,7 +709,7 @@ class CapsuleDraftViewModel(
         if (!_uiState.value.editable) return
         val cleanUid = selfUid.trim()
         if (cleanUid.isBlank()) return
-        val selfProfile = RecipientProfile(uid = cleanUid, displayName = "Future Me ($cleanUid)")
+        val selfProfile = RecipientProfile(uid = cleanUid, displayName = "Future Me")
         _uiState.update {
             it.copy(
                 recipientMode = RecipientMode.FUTURE_ME,

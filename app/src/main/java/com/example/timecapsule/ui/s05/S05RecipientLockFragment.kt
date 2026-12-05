@@ -315,7 +315,7 @@ class S05RecipientLockFragment : Fragment() {
                                 binding.tvLookupResultBadge.text = "Self"
                                 binding.btnConfirmRecipient.visibility = View.GONE
                                 binding.layoutRecipientConfirmed.visibility = View.VISIBLE
-                                binding.tvConfirmedMessage.text = "Recipient confirmed: Future Me (${state.recipientUidInput})"
+                                binding.tvConfirmedMessage.text = "Recipient confirmed: Future Me"
                                 binding.tvRecipientNote.text = "Capsule will open for your account."
                             } else {
                                 binding.layoutRecipientResult.visibility = View.GONE
