@@ -2,6 +2,22 @@
 
 TimeCapsule is an Android app for sending a text/photo capsule to yourself or another registered user. A capsule opens when its time, location, or combined condition is met.
 
+## Setup
+
+### Spotify
+1. Copy functions/.example.env to functions/.env
+2. Set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET in .env
+
+### Firebase Emulator
+1. Grant local internet permission for app:
+   - `adb shell pm grant com.example.timecapsule android.permission.ACCESS_LOCAL_NETWORK`
+2. If adb is not recognized, run these commands:
+   - `& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" devices`
+   - `& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" shell pm grant com.example.timecapsule android.permission.ACCESS_LOCAL_NETWORK`
+3. Run emulator:
+   - `firebase emulators:start --project demo-timecapsule`
+
+
 ## Start here
 
 | Task | Guide |
