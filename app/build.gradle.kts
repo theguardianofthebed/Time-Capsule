@@ -115,6 +115,7 @@ dependencies {
 
     // DataStore Preferences
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.exifinterface)
 
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.18.1")

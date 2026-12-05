@@ -545,6 +545,40 @@
         "T-45"
       ],
       "verification_plan": "T-37 plus AC-01–AC-14 and T-01–T-45: A→B text/photo/time/location/BOTH, self-send, C denial, restart, ambiguous send, account switch, offline re-view and notification failure."
+    },
+    {
+      "number": 52,
+      "title": "[Stretch] Capture and attach one photo using the system camera",
+      "deliverable": "Launch system camera, save output to private staging, attach validated photo to draft",
+      "outcome": "Users can take a photo with system camera and attach it to a capsule.",
+      "later_work": "Issue #52 physical-device verification and independent review. Issue #23 verifies the MVP separately.",
+      "components": "S04ContentDraftFragment, CapsuleDraftViewModel, AndroidPhotoInput, AccountCleanupOrchestrator, S07CapsuleDetailFragment",
+      "depends_on": [
+        22
+      ],
+      "status": "IN_PROGRESS",
+      "phase": 4,
+      "owner": "User J",
+      "active_branch": "feature/52-system-camera-photo",
+      "pr": 54,
+      "scope": "approved stretch",
+      "references": [
+        "FR-04",
+        "ARC-06",
+        "ARC-07",
+        "DD-04",
+        "DD-18",
+        "DD-25",
+        "DD-27",
+        "AC-02",
+        "AC-10",
+        "AC-13",
+        "AC-14",
+        "T-05",
+        "T-31",
+        "T-44"
+      ],
+      "verification_plan": "Unit tests and UI checks for camera capture, invalidation, rotation correction, and cleanup."
     }
   ]
 }

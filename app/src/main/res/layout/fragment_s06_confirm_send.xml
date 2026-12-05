@@ -222,7 +222,7 @@
                         android:layout_width="64dp"
                         android:layout_height="64dp"
                         android:background="@color/capsule_primary"
-                        android:contentDescription="Spotify album artwork"
+                        android:contentDescription="@string/s04_spotify_artwork_description"
                         android:scaleType="centerCrop" />
 
                     <LinearLayout

@@ -42,8 +42,15 @@ data class CapsulePublicationPayload(
             operation.senderDisplayName?.let { metadata["senderDisplayName"] = it }
             operation.recipientDisplayName?.let { metadata["recipientDisplayName"] = it }
             operation.title?.let { metadata["title"] = it }
+            val content = linkedMapOf<String, Any?>(
+                "capsuleId" to operation.capsuleId,
+                "text" to operation.text,
+                "photoObjectPath" to operation.photoObjectPath,
+                "snapshotDigest" to operation.snapshotDigest
+            )
+            // List metadata is readable while locked. The track belongs with the protected letter.
             operation.spotifyTrack?.let { track ->
-                metadata["spotifyTrack"] = mapOf(
+                content["spotifyTrack"] = mapOf(
                     "id" to track.id,
                     "name" to track.name,
                     "artistNames" to track.artistNames,
@@ -51,12 +58,7 @@ data class CapsulePublicationPayload(
                 )
             }
 
-            return CapsulePublicationPayload(metadata, mapOf(
-                "capsuleId" to operation.capsuleId,
-                "text" to operation.text,
-                "photoObjectPath" to operation.photoObjectPath,
-                "snapshotDigest" to operation.snapshotDigest
-            ))
+            return CapsulePublicationPayload(metadata, content)
         }
     }
 }

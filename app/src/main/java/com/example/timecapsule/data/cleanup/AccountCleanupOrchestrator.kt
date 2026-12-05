@@ -11,6 +11,8 @@ import com.example.timecapsule.data.notification.UnlockNotificationCoordinator
 import com.example.timecapsule.data.publication.FrozenOperationJournal
 import com.example.timecapsule.domain.result.OperationResult
 import kotlinx.coroutines.CancellationException
+import com.example.timecapsule.data.media.CameraStaging
+import android.content.Context
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -49,7 +51,9 @@ class AccountCleanupOrchestrator(
     private val photoDraftJournal: PhotoDraftJournal? = null,
     private val unlockNotificationCoordinator: UnlockNotificationCoordinator? = null,
     private val noBackupDir: File,
-    private val frozenPhotosDir: File? = null
+    private val frozenPhotosDir: File? = null,
+    private val cameraStagingDir: File? = null,
+    private val cameraContext: Context? = null
 ) {
 
     /** Connects auth transitions to the same durable store for marking, recovery and purging. */
@@ -185,6 +189,15 @@ class AccountCleanupOrchestrator(
             if (e is CancellationException) throw e
             hasError = true
             if (firstErrorMessage == null) firstErrorMessage = "Frozen photo upload cleanup failed: ${e.message}"
+        }
+
+        // Purge camera staging files
+        try {
+            cameraStagingDir?.let { CameraStaging.sweep(it, cameraContext, cleanUid) }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            hasError = true
+            if (firstErrorMessage == null) firstErrorMessage = "Camera staging cleanup failed: ${e.message}"
         }
 
         // Invalidate notifications and cancel alerts

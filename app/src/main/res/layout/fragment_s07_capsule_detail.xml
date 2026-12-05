@@ -153,13 +153,15 @@
                     android:background="@drawable/bg_card_surface"
                     android:orientation="vertical"
                     android:padding="12dp"
-                    android:visibility="gone"><TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="A SONG TO REMEMBER"
-                    android:textColor="@color/capsule_primary"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/s07_spotify_heading"
+                        android:textColor="@color/capsule_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -173,7 +175,7 @@
                             android:layout_width="76dp"
                             android:layout_height="76dp"
                             android:background="@color/capsule_primary"
-                            android:contentDescription="Spotify album artwork"
+                            android:contentDescription="@string/s04_spotify_artwork_description"
                             android:scaleType="centerCrop" />
 
                         <LinearLayout
@@ -209,7 +211,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="Open in Spotify"
+                        android:text="@string/s07_spotify_open"
                         android:textColor="@color/capsule_primary" />
 
                 </LinearLayout>

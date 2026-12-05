@@ -282,7 +282,6 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
-                android:labelFor="@id/etSpotifyUrl"
                 android:text="@string/s04_spotify_label"
                 android:textColor="#3D3933"
                 android:textSize="14sp"
@@ -299,6 +298,8 @@
             <EditText
                 android:autofillHints="url"
                 android:id="@+id/etSpotifyUrl"
+                android:saveEnabled="false"
+                android:hint="@string/s04_spotify_hint"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"

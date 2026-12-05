@@ -234,51 +234,37 @@ class PublicationRecoveryTest {
             payload.content + ("text" to "different")))
     }
 
-    /** Spotify metadata is published and included in immutable record matching. */
-    @Test fun spotifyTrackIsIncludedInPublicationMetadataAndMatching() {
-        val track = SpotifyTrack(
-            id = "1234567890123456789012",
-            name = "Example Song",
-            artistNames = "Example Artist",
-            artworkUrl = "https://example.com/artwork.jpg"
-        )
-
-        val original = FrozenCapsuleOperation.freeze(
-            draft().copy(spotifyTrack = track),
-            "sender",
-            "UTC",
-            now
-        )
-
+    /** The recipient can read the song only with the letter, and recovery compares every track field. */
+    @Test fun spotifyTrackIsProtectedAndComparedWhenRecoveringPublication() {
+        val track = SpotifyTrack("1234567890123456789012", "Example Song", "Artist",
+            "https://i.scdn.co/image/example")
+        val original = FrozenCapsuleOperation.freeze(draft().copy(spotifyTrack = track),
+            "sender", "UTC", now)
         val payload = CapsulePublicationPayload.from(original)
         val metadata = payload.metadata + ("createdAt" to now)
+        val expectedTrack = mapOf("id" to track.id, "name" to track.name,
+            "artistNames" to track.artistNames, "artworkUrl" to track.artworkUrl)
 
-        assertEquals(
-            mapOf(
-                "id" to track.id,
-                "name" to track.name,
-                "artistNames" to track.artistNames,
-                "artworkUrl" to track.artworkUrl
-            ),
-            payload.metadata["spotifyTrack"]
-        )
+        assertFalse(metadata.containsKey("spotifyTrack"))
+        assertEquals(expectedTrack, payload.content["spotifyTrack"])
+        assertTrue(PublicationRecordMatcher.matches(original, metadata, payload.content))
+        assertFalse(PublicationRecordMatcher.matches(original, metadata,
+            payload.content - "spotifyTrack"))
+        val changed = expectedTrack + ("name" to "Different Song")
+        assertFalse(PublicationRecordMatcher.matches(original, metadata,
+            payload.content + ("spotifyTrack" to changed)))
+        assertFalse(CapsulePublicationPayload.from(operation()).content.containsKey("spotifyTrack"))
+    }
 
-        assertTrue(
-            PublicationRecordMatcher.matches(original, metadata, payload.content)
-        )
-
-        assertFalse(
-            PublicationRecordMatcher.matches(
-                original,
-                metadata + ("spotifyTrack" to mapOf(
-                    "id" to track.id,
-                    "name" to "Different Song",
-                    "artistNames" to track.artistNames,
-                    "artworkUrl" to track.artworkUrl
-                )),
-                payload.content
-            )
-        )
+    /** Legacy profiles exceeding the optional display label limit still yield a publishable letter. */
+    @Test fun overlongProfileLabelsDoNotInvalidateCapsulesWithoutSongs() {
+        val longName = "a".repeat(121)
+        val original = FrozenCapsuleOperation.freeze(draft().copy(recipientDisplayName = longName),
+            "sender", "UTC", now, senderDisplayName = longName)
+        val payload = CapsulePublicationPayload.from(original)
+        assertFalse(payload.metadata.containsKey("senderDisplayName"))
+        assertFalse(payload.metadata.containsKey("recipientDisplayName"))
+        assertFalse(payload.content.containsKey("spotifyTrack"))
     }
 
     /** Locked self-send recovery does not require weakening protected-content authorization. */
