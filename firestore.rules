@@ -62,11 +62,45 @@ service cloud.firestore {
       );
     }
 
+    function validSpotifyTrack(track) {
+      return track is map
+        && track.keys().hasOnly([
+          'id',
+          'name',
+          'artistNames',
+          'artworkUrl'
+        ])
+        && track.keys().hasAll([
+          'id',
+          'name',
+          'artistNames',
+          'artworkUrl'
+        ])
+        && track.id is string
+        && track.id.matches('^[A-Za-z0-9]{22}$')
+        && track.name is string
+        && track.name.size() > 0
+        && track.name.size() <= 500
+        && track.artistNames is string
+        && track.artistNames.size() > 0
+        && track.artistNames.size() <= 1000
+        && (
+          track.artworkUrl == null
+          || (
+            track.artworkUrl is string
+            && track.artworkUrl.matches('^https://i[.]scdn[.]co/[^?#/].*')
+            && track.artworkUrl.size() <= 2048
+          )
+        );
+    }
+
     function validMetadata(data, capsuleId) {
       return data.keys().hasOnly([
           'capsuleId',
           'senderId',
           'recipientId',
+          'senderDisplayName',
+          'recipientDisplayName',
           'title',
           'lockMode',
           'unlockAt',
@@ -98,6 +132,14 @@ service cloud.firestore {
         && data.senderId.size() > 0
         && data.recipientId is string
         && data.recipientId.size() > 0
+        && (!('senderDisplayName' in data) ||
+            (data.senderDisplayName is string &&
+             data.senderDisplayName.size() > 0 &&
+             data.senderDisplayName.size() <= 120))
+        && (!('recipientDisplayName' in data) ||
+            (data.recipientDisplayName is string &&
+             data.recipientDisplayName.size() > 0 &&
+             data.recipientDisplayName.size() <= 120))
         && (!('title' in data) || data.title is string)
         && validLock(data)
         && data.hasPhoto is bool
@@ -119,32 +161,38 @@ service cloud.firestore {
         && (!('unlockedAt' in data) || data.unlockedAt == null);
     }
 
+
     function validContent(data, capsuleId) {
       return data.keys().hasOnly([
-          'capsuleId',
-          'text',
-          'photoObjectPath',
-          'snapshotDigest'
-        ])
-        && data.keys().hasAll([
-          'capsuleId',
-          'text',
-          'photoObjectPath',
-          'snapshotDigest'
-        ])
-        && data.capsuleId == capsuleId
-        && data.text is string
-        && (
-          data.photoObjectPath == null
-          || data.photoObjectPath is string
-        )
-        && (
-          data.text.size() > 0
-          || data.photoObjectPath != null
-        )
-        && data.snapshotDigest is string
-        && data.snapshotDigest.size() > 0;
+        'capsuleId',
+        'text',
+        'photoObjectPath',
+        'snapshotDigest',
+        'spotifyTrack'
+      ])
+      && data.keys().hasAll([
+        'capsuleId',
+        'text',
+        'photoObjectPath',
+        'snapshotDigest'
+      ])
+      && data.capsuleId == capsuleId
+      && data.text is string
+      && (
+        data.photoObjectPath == null
+        || data.photoObjectPath is string
+      )
+      && (
+        data.text.size() > 0
+        || data.photoObjectPath != null
+      )
+      && data.snapshotDigest is string
+      && data.snapshotDigest.size() > 0
+      && (!('spotifyTrack' in data)
+        || data.spotifyTrack == null
+        || validSpotifyTrack(data.spotifyTrack));
     }
+
 
     function matchingContentAfterCreate(capsuleId, metadata) {
       let content = getAfter(contentPath(capsuleId)).data;
@@ -239,6 +287,19 @@ service cloud.firestore {
         && getAfter(capsulePath(capsuleId)).data.senderId == request.auth.uid;
 
       allow update, delete: if false;
+    }
+
+    match /pushRegistrations/{uid}/devices/{installationId} {
+      allow delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['accountUid', 'bindingId', 'token', 'enabled', 'updatedAt'])
+        && request.resource.data.accountUid == uid
+        && request.resource.data.bindingId is string
+        && request.resource.data.bindingId.matches('[A-Za-z0-9_-]{1,256}')
+        && request.resource.data.token is string
+        && request.resource.data.token.size() > 0 && request.resource.data.token.size() <= 4096
+        && request.resource.data.enabled == true
+        && request.resource.data.updatedAt == request.time;
     }
 
     match /{document=**} {

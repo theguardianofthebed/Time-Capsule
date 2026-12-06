@@ -22,6 +22,8 @@ import com.example.timecapsule.data.session.DefaultSessionTracker
 import com.example.timecapsule.domain.model.LocationTarget
 import com.example.timecapsule.domain.model.LockMode
 import com.example.timecapsule.domain.model.RecipientProfile
+import com.example.timecapsule.domain.model.SpotifyTrack
+import com.example.timecapsule.data.SpotifyTrackLookup
 import com.example.timecapsule.domain.result.OperationResult
 import com.google.firebase.firestore.FirebaseFirestore
 import java.time.Instant
@@ -187,6 +189,75 @@ class CapsuleDraftViewModelTest {
         testDispatcher.scheduler.advanceUntilIdle()
         assertEquals("another-user", viewModel.uiState.value.activeSessionUid)
         assertNull(viewModel.uiState.value.originalPhoto)
+    }
+
+    /** A Find action finishes before Continue; rendering an unchanged URL keeps the accepted track. */
+    @Test fun acceptedSongSurvivesRebindingAndIsIncludedInTheDraft() {
+        val track = SpotifyTrack("1234567890ABCDEFGHIJKL", "A song", "Artist")
+        val url = "https://open.spotify.com/track/${track.id}"
+        val result = CompletableDeferred<SpotifyTrack>()
+        val model = CapsuleDraftViewModel(accountSessionManager, spotifyLookup = { canonical, uid ->
+            assertEquals(url, canonical)
+            assertEquals("sender-uid", uid)
+            result.await()
+        })
+        model.updateText("A private letter")
+        model.updateSpotifyUrl("$url?si=share")
+        model.lookupSpotifyTrack()
+        assertTrue(model.validateS04Content() is OperationResult.Invalid)
+        result.complete(track)
+        testDispatcher.scheduler.advanceUntilIdle()
+        model.updateSpotifyUrl("$url?si=share")
+        assertEquals(track, model.buildCapsuleDraft().spotifyTrack)
+        assertTrue(model.validateS04Content() is OperationResult.Success)
+    }
+
+    /** Releasing the network result after discard cannot attach the old song to the new draft. */
+    @Test fun discardedSongLookupCannotUpdateReplacementDraft() {
+        val track = SpotifyTrack("1234567890ABCDEFGHIJKL", "A song", "Artist")
+        val result = CompletableDeferred<SpotifyTrack>()
+        val model = CapsuleDraftViewModel(accountSessionManager, spotifyLookup = { _, _ -> result.await() })
+        model.updateSpotifyUrl("https://open.spotify.com/track/${track.id}")
+        model.lookupSpotifyTrack()
+        testDispatcher.scheduler.runCurrent()
+        model.discardDraft()
+        result.complete(track)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertNull(model.uiState.value.spotifyTrack)
+        assertFalse(model.uiState.value.spotifyLookupBusy)
+        assertEquals("", model.uiState.value.spotifyUrl)
+    }
+
+    /** Invalid or unavailable songs leave the original text-only publication flow usable. */
+    @Test fun unavailableSongRemainsOptionalAndInvalidLinkStaysLocal() {
+        var calls = 0
+        val model = CapsuleDraftViewModel(accountSessionManager, spotifyLookup = { _, _ ->
+            calls++
+            throw IOException("Unavailable")
+        })
+        model.updateText("Still send this.")
+        model.updateSpotifyUrl("https://example.invalid/no-track")
+        model.lookupSpotifyTrack()
+        assertNotNull(model.uiState.value.spotifyError)
+        assertEquals(0, calls)
+        model.updateSpotifyUrl("https://open.spotify.com/intl-de/track/1234567890ABCDEFGHIJKL/")
+        model.lookupSpotifyTrack()
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertEquals(1, calls)
+        assertNotNull(model.uiState.value.spotifyError)
+        assertNull(model.buildCapsuleDraft().spotifyTrack)
+        assertTrue(model.validateS04Content() is OperationResult.Success)
+    }
+
+    /** Production, Android virtual devices, and USB devices reach their selected Firebase project. */
+    @Test fun songLookupUsesTheActiveFirebaseProjectAndEmulatorHost() {
+        assertEquals("https://us-central1-course-project.cloudfunctions.net/lookupSpotifyTrack",
+            SpotifyTrackLookup.endpoint("course-project", false, null))
+        listOf("10.0.2.2", "127.0.0.1").forEach { host ->
+            assertEquals("http://$host:5001/demo-class/us-central1/lookupSpotifyTrack",
+                SpotifyTrackLookup.endpoint("demo-class", true, host))
+        }
+        assertTrue(runCatching { SpotifyTrackLookup.endpoint("demo-class", true, null) }.isFailure)
     }
 
     // --- S-05 Recipient Lookup & Explicit Confirmation Tests ---

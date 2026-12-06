@@ -1,6 +1,7 @@
 package com.example.timecapsule.data.adapter
 
 import com.example.timecapsule.domain.model.OriginalPhotoFormat
+import com.example.timecapsule.domain.model.SpotifyTrack
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.domain.session.SessionSnapshot
 import java.io.File
@@ -83,6 +84,41 @@ class DefaultLocalRetentionAdapterTest {
         assertNull(content.photoBytes)
         assertNull(content.photoFormat)
         assertEquals(unlockTime, content.verifiedUnlockedAt)
+    }
+
+    /** Song details survive restart and marker refresh only for the recipient and the committed letter. */
+    @Test
+    fun songSurvivesVerifiedOfflineReviewAndDisappearsOnReplacement() = runBlocking {
+        val session = signIn("recipient")
+        val track = SpotifyTrack("1234567890123456789012", "노래", "Artists")
+        val time = Instant.now()
+        assertTrue(retentionAdapter.saveRetainedContent(session, "letter", time, "text",
+            null, null, spotifyTrack = track) is OperationResult.Success)
+
+        val reopened = DefaultLocalRetentionAdapter(rootDir) { active }
+        assertTrue(reopened.saveVerifiedUnlockMarker(session, "letter", time) is OperationResult.Success)
+        val content = reopened.readRetainedContent(session, "letter") as OperationResult.Success
+        assertEquals(track, content.data.spotifyTrack)
+        assertTrue(reopened.readRetainedContent(signIn("other"), "letter") is OperationResult.Denied)
+
+        val again = signIn("recipient")
+        assertTrue(reopened.saveRetainedContent(again, "letter", time, "new text",
+            null, null) is OperationResult.Success)
+        val replaced = reopened.readRetainedContent(again, "letter") as OperationResult.Success
+        assertNull(replaced.data.spotifyTrack)
+        assertTrue(rootDir.walk().none { it.name == "content.spotify" })
+    }
+
+    /** A truncated song file must not be reported as a complete offline copy. */
+    @Test
+    fun damagedStoredSongRequiresAnAuthoritativeRefresh() = runBlocking {
+        val session = signIn("recipient")
+        val track = SpotifyTrack("1234567890123456789012", "Song", "Artists")
+        assertTrue(retentionAdapter.saveRetainedContent(session, "letter", Instant.now(), "text",
+            null, null, spotifyTrack = track) is OperationResult.Success)
+        val stored = rootDir.walk().single { it.name == "content.spotify" }
+        stored.writeBytes(byteArrayOf(1))
+        assertTrue(retentionAdapter.readRetainedContent(session, "letter") is OperationResult.Unavailable)
     }
 
     @Test

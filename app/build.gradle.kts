@@ -1,3 +1,5 @@
+import groovy.json.JsonSlurper
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.google.services) apply false
@@ -13,6 +15,34 @@ val hasReleaseGoogleServices = file("src/release/google-services.json").exists()
 
 val hasValidReleaseConfig = hasRootGoogleServices || hasReleaseGoogleServices
 val hasValidDebugConfig = hasRootGoogleServices || hasDebugGoogleServices
+val enableCloudPush = providers.gradleProperty("enableCloudPush").orNull == "true"
+val approvedPushTestProjectId = providers.gradleProperty("approvedPushTestProjectId").orNull.orEmpty()
+if (enableCloudPush) {
+    require(approvedPushTestProjectId.matches(Regex("[a-z][a-z0-9-]{4,28}[a-z0-9]"))) {
+        "Set approvedPushTestProjectId to the team-approved Firebase test project ID."
+    }
+    val expectedProjectId = approvedPushTestProjectId
+    // Select the same variant-specific file as google-services, falling back to the root.
+    for (variant in listOf("debug", "release")) {
+        val suffix = variant.replaceFirstChar { it.uppercase() }
+        val variantConfig = file("src/$variant/google-services.json")
+        val rootConfig = file("google-services.json")
+        val checkProject = tasks.register("validate${suffix}PushProject") {
+            inputs.files(variantConfig, rootConfig)
+            inputs.property("expectedProjectId", expectedProjectId)
+            doLast {
+                val selected = if (variantConfig.isFile) variantConfig else rootConfig
+                require(selected.isFile) { "Cloud push requires Firebase configuration for $variant." }
+                val config = JsonSlurper().parse(selected) as? Map<*, *>
+                val info = config?.get("project_info") as? Map<*, *>
+                require(info?.get("project_id") == expectedProjectId) {
+                    "The $variant Firebase project does not match approvedPushTestProjectId."
+                }
+            }
+        }
+        tasks.matching { it.name == "pre${suffix}Build" }.configureEach { dependsOn(checkProject) }
+    }
+}
 
 if (hasValidReleaseConfig || hasValidDebugConfig) {
     apply(plugin = "com.google.gms.google-services")
@@ -55,6 +85,8 @@ android {
     compileSdk = 37
 
     defaultConfig {
+        buildConfigField("boolean", "CLOUD_PUSH_ENABLED", enableCloudPush.toString())
+        buildConfigField("String", "APPROVED_PUSH_PROJECT_ID", if (enableCloudPush) "\"$approvedPushTestProjectId\"" else "\"\"")
         applicationId = "com.example.timecapsule"
         minSdk = 26
         targetSdk = 37
@@ -95,17 +127,21 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.ktx)
+    implementation("androidx.fragment:fragment-ktx:1.6.2")
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.kotlinx.coroutines.play.services)
 
+    implementation(libs.coil)
+
     // Firebase platform BoM and main modules
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.firebase.firestore)
     implementation(libs.firebase.storage)
+    implementation(libs.firebase.messaging)
 
     // Maps & Location
     implementation(libs.play.services.maps)

@@ -4,6 +4,7 @@ import com.example.timecapsule.domain.model.LockMode
 import com.example.timecapsule.domain.model.OriginalPhotoFormat
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.domain.session.SessionSnapshot
+import com.example.timecapsule.domain.model.SpotifyTrack
 import java.time.Instant
 import com.example.timecapsule.domain.model.LocationTarget
 
@@ -23,7 +24,8 @@ data class RetainedContent(
     val text: String?,
     val photoBytes: ByteArray?,
     val photoFormat: OriginalPhotoFormat?,
-    val verifiedUnlockedAt: Instant
+    val verifiedUnlockedAt: Instant,
+    val spotifyTrack: SpotifyTrack? = null
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -38,7 +40,7 @@ data class RetainedContent(
         } else if (other.photoBytes != null) return false
         if (photoFormat != other.photoFormat) return false
         if (verifiedUnlockedAt != other.verifiedUnlockedAt) return false
-        return true
+        return spotifyTrack == other.spotifyTrack
     }
 
     override fun hashCode(): Int {
@@ -48,7 +50,7 @@ data class RetainedContent(
         result = 31 * result + (photoBytes?.contentHashCode() ?: 0)
         result = 31 * result + (photoFormat?.hashCode() ?: 0)
         result = 31 * result + verifiedUnlockedAt.hashCode()
-        return result
+        return 31 * result + (spotifyTrack?.hashCode() ?: 0)
     }
 }
 
@@ -118,7 +120,8 @@ interface LocalRetentionAdapter {
         createdAt: Instant? = null,
         unlockAt: Instant? = null,
         creationZone: String? = null,
-        location: LocationTarget? = null
+        location: LocationTarget? = null,
+        spotifyTrack: SpotifyTrack? = null
     ): OperationResult<Unit>
 
     /**

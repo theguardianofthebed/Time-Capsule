@@ -6,6 +6,7 @@ import {
     beforeAll,
     beforeEach,
     describe,
+    expect,
     it,
 } from "vitest";
 
@@ -17,6 +18,7 @@ import {
 
 import {
     collection,
+    deleteDoc,
     doc,
     getDoc,
     getDocs,
@@ -185,6 +187,9 @@ describe("Capsule Firestore security rules", () => {
         includeContent = true,
         metadataDigest = snapshotDigest,
         contentDigest = snapshotDigest,
+        spotifyTrack = undefined,
+        metadataTrack = undefined,
+        lockMode = "TIME",
     } = {}) {
         const db = testEnv.authenticatedContext(senderUid).firestore();
 
@@ -192,9 +197,9 @@ describe("Capsule Firestore security rules", () => {
             capsuleId,
             senderId: senderUid,
             recipientId: recipientUid,
-            lockMode: "TIME",
-            unlockAt: Timestamp.fromMillis(Date.now() + 60 * 60 * 1000),
-            location: null,
+            lockMode,
+            unlockAt: lockMode === "TIME" ? Timestamp.fromMillis(Date.now() + 3600000) : null,
+            location: lockMode === "LOCATION" ? {latitude: 37, longitude: 127, radiusM: 150} : null,
             hasPhoto: false,
             photoPath: null,
             createdAt: serverTimestamp(),
@@ -203,12 +208,20 @@ describe("Capsule Firestore security rules", () => {
             unlocked: false,
         };
 
+        if (metadataTrack !== undefined) {
+            metadata.spotifyTrack = metadataTrack;
+        }
+
         const content = {
             capsuleId,
             text: "Test capsule content",
             photoObjectPath: null,
             snapshotDigest: contentDigest,
         };
+
+        if (spotifyTrack !== undefined) {
+            content.spotifyTrack = spotifyTrack;
+        }
 
         const batch = writeBatch(db);
 
@@ -532,6 +545,42 @@ describe("Capsule Firestore security rules", () => {
             })
         );
     });
+
+    const track = {
+        id: "1234567890123456789012",
+        name: "Example Song",
+        artistNames: "Example Artist",
+        artworkUrl: "https://i.scdn.co/image/example",
+    };
+
+    it("keeps the song in protected content through unlock", async () => {
+        await assertSucceeds(attemptPairedCreate({spotifyTrack: track, lockMode: "LOCATION"}));
+        const recipient = testEnv.authenticatedContext(recipientUid).firestore();
+        const metadata = doc(recipient, "capsules", capsuleId);
+        const content = doc(recipient, "protectedContent", capsuleId);
+        expect((await assertSucceeds(getDoc(metadata))).data()).not.toHaveProperty("spotifyTrack");
+        await assertFails(getDoc(content));
+        await assertSucceeds(updateDoc(metadata, {unlocked: true, unlockedAt: serverTimestamp()}));
+        expect((await assertSucceeds(getDoc(content))).data().spotifyTrack).toEqual(track);
+        const outsider = testEnv.authenticatedContext("other").firestore();
+        await assertFails(getDoc(doc(outsider, "protectedContent", capsuleId)));
+    });
+
+    it("rejects writing a song into participant-readable metadata", async () => {
+        await assertFails(attemptPairedCreate({metadataTrack: track}));
+    });
+
+    it("allows a song without artwork", async () => {
+        await assertSucceeds(attemptPairedCreate({spotifyTrack: {...track, artworkUrl: null}}));
+    });
+
+    it.each([
+        {id: "invalid-track-id"},
+        {artworkUrl: "https://example.org/artwork.jpg"},
+        {audioUrl: "https://example.org/audio.mp3"},
+    ])("rejects invalid protected song fields %j", async (fields) => {
+        await assertFails(attemptPairedCreate({spotifyTrack: {...track, ...fields}}));
+    });
 });
 
 
@@ -767,5 +816,28 @@ describe("Capsule Storage security rules", () => {
         await assertFails(
             uploadBytes(photoRef, imageData, { contentType: "image/jpeg" })
         );
+    });
+});
+
+/** Checks that client accounts can retire only their own private installation registrations. */
+describe("Push registrations and delivery receipts", () => {
+    it("allows owner refresh and removal and keeps tokens and receipts private", async () => {
+        const owner = testEnv.authenticatedContext(recipientUid).firestore();
+        const other = testEnv.authenticatedContext(senderUid).firestore();
+        const path = `pushRegistrations/${recipientUid}/devices/install`;
+        const registration = { accountUid: recipientUid, bindingId: "binding", token: "test-token",
+            enabled: true, updatedAt: serverTimestamp() };
+        await assertSucceeds(setDoc(doc(owner, path), registration));
+        await assertSucceeds(updateDoc(doc(owner, path), { token: "updated", updatedAt: serverTimestamp() }));
+        await assertFails(getDoc(doc(owner, path)));
+        await assertFails(getDoc(doc(other, path)));
+        await assertFails(setDoc(doc(other, path), registration));
+        await assertFails(deleteDoc(doc(other, path)));
+        await assertFails(setDoc(doc(owner, path), { ...registration, accountUid: senderUid }));
+        await assertFails(setDoc(doc(owner, path), { ...registration, updatedAt: Timestamp.fromMillis(0) }));
+        const receipt = doc(owner, "pushDeliveryReceipts", "test-event");
+        await assertFails(getDoc(receipt));
+        await assertFails(setDoc(receipt, { accepted: true }));
+        await assertSucceeds(deleteDoc(doc(owner, path)));
     });
 });

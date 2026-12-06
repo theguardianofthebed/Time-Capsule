@@ -16,6 +16,7 @@ import com.example.timecapsule.domain.model.ProtectedCapsuleContent
 import com.example.timecapsule.domain.model.RecipientProfile
 import com.example.timecapsule.domain.model.RecipientUnlockRequirements
 import com.example.timecapsule.domain.model.SendStatus
+import com.example.timecapsule.domain.model.SpotifyTrack
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.domain.session.SessionSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
@@ -165,6 +166,27 @@ class CapsuleListsAndDetailRepositoryTest {
         assertTrue(res is OperationResult.Denied)
     }
 
+    /** An authorized recipient reopens the same song offline without fetching it from the server. */
+    @Test
+    fun songSurvivesAnOnlineReadAndOfflineRepositoryReopen() = runBlocking {
+        val id = "with-song"
+        val track = SpotifyTrack("1234567890123456789012", "Song", "Artist")
+        fakeFirestoreAdapter.summaries[id] = CapsuleSummary(
+            capsuleId = id, senderUid = userB, recipientUid = userA,
+            lock = CapsuleLock(LockMode.TIME), sendStatus = SendStatus.SENT)
+        fakeFirestoreAdapter.requirements[id] = RecipientUnlockRequirements(
+            id, userA, unlocked = true, lockMode = LockMode.TIME, unlockedAt = Instant.now())
+        fakeFirestoreAdapter.protectedContent[id] = ProtectedCapsuleContent(
+            id, "Letter", null, spotifyTrack = track)
+
+        val online = repository.readContent(id) as OperationResult.Success
+        assertEquals(track, online.data.spotifyTrack)
+        fakeFirestoreAdapter.isNetworkDown = true
+        val offline = repository.readContent(id) as OperationResult.Success
+        assertTrue(offline.data.availableOffline)
+        assertEquals(track, offline.data.spotifyTrack)
+    }
+
     @Test
     fun `offline fallback returns retained recipient entries when network unavailable`() = runBlocking {
         fakeFirestoreAdapter.isNetworkDown = true
@@ -267,7 +289,8 @@ class CapsuleListsAndDetailRepositoryTest {
             createdAt: Instant?,
             unlockAt: Instant?,
             creationZone: String?,
-            location: LocationTarget?
+            location: LocationTarget?,
+            spotifyTrack: SpotifyTrack?
         ): OperationResult<Unit> {
             retainedEntries.add(
                 RetainedContent(
@@ -276,7 +299,8 @@ class CapsuleListsAndDetailRepositoryTest {
                     text = text,
                     photoBytes = photoBytes,
                     photoFormat = photoFormat,
-                    verifiedUnlockedAt = verifiedUnlockedAt
+                    verifiedUnlockedAt = verifiedUnlockedAt,
+                    spotifyTrack = spotifyTrack
                 )
             )
             return OperationResult.Success(Unit)

@@ -26,7 +26,10 @@ data class FrozenCapsuleOperation(
     val creationZone: String,
     val photo: RetainedOriginalPhoto?,
     val snapshotDigest: String,
-    val isOpaque: Boolean = false
+    val isOpaque: Boolean = false,
+    val spotifyTrack: SpotifyTrack? = null,
+    val senderDisplayName: String? = null,
+    val recipientDisplayName: String? = null
 ) {
     /** Returns the one approved remote path, without exposing a public download URL. */
     val photoObjectPath: String?
@@ -68,7 +71,14 @@ data class FrozenCapsuleOperation(
      */
     fun canonicalPayload(): String = buildString {
         require(!isOpaque) { "Opaque evidence has no publication payload." }
-        append("timecapsule-operation-v1\n")
+        append(
+            when {
+                senderDisplayName != null || recipientDisplayName != null ->
+                    "timecapsule-operation-v3\n"
+                spotifyTrack != null -> "timecapsule-operation-v2\n"
+                else -> "timecapsule-operation-v1\n"
+            }
+        )
         val location = lock.location
         val values = listOf(
             capsuleId, senderUid, recipientUid, title, text, lock.mode.name,
@@ -87,6 +97,38 @@ data class FrozenCapsuleOperation(
                     .onUnmappableCharacter(CodingErrorAction.REPORT)
                     .encode(CharBuffer.wrap(value)).remaining()
                 append(bytes).append(':').append(value).append('\n')
+            }
+        }
+        if (spotifyTrack != null) {
+            val trackValues = listOf(
+                spotifyTrack.id,
+                spotifyTrack.name,
+                spotifyTrack.artistNames,
+                spotifyTrack.artworkUrl
+            )
+            for (value in trackValues) {
+                if (value == null) {
+                    append("-1:\n")
+                } else {
+                    val bytes = Charsets.UTF_8.newEncoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .encode(CharBuffer.wrap(value)).remaining()
+                    append(bytes).append(':').append(value).append('\n')
+                }
+            }
+        }
+        if (senderDisplayName != null || recipientDisplayName != null) {
+            for (value in listOf(senderDisplayName, recipientDisplayName)) {
+                if (value == null) {
+                    append("-1:\n")
+                } else {
+                    val bytes = Charsets.UTF_8.newEncoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .encode(CharBuffer.wrap(value)).remaining()
+                    append(bytes).append(':').append(value).append('\n')
+                }
             }
         }
     }
@@ -110,17 +152,29 @@ data class FrozenCapsuleOperation(
             draft: CapsuleDraft,
             senderUid: String,
             creationZone: String,
-            now: Instant
+            now: Instant,
+            senderDisplayName: String? = null
         ): FrozenCapsuleOperation {
             draft.lock.unlockAt?.let { require(it.isAfter(now)) { "Select a future unlock time." } }
-            return fromConfirmedDraft(draft, senderUid, creationZone)
+            return fromConfirmedDraft(
+                draft,
+                senderUid,
+                creationZone,
+                senderDisplayName = senderDisplayName
+            )
         }
+
+        /** Omit optional profile labels outside the metadata limit so a valid letter can still send. */
+        private fun publicationDisplayName(value: String?): String? =
+            value?.trim()?.takeIf { it.isNotEmpty() && it.length <= 120 }
 
         /** Rebuilds confirmed content for comparison without changing an existing send's time. */
         fun fromConfirmedDraft(
             draft: CapsuleDraft,
             senderUid: String,
-            creationZone: String
+            creationZone: String,
+            senderDisplayName: String? = null,
+            recipientDisplayName: String? = draft.recipientDisplayName
         ): FrozenCapsuleOperation {
             require(draft.isRecipientConfirmed) { "Confirm the recipient before sending." }
             require(draft.localPhotoUri.isNullOrBlank() || draft.originalPhoto != null) {
@@ -128,7 +182,10 @@ data class FrozenCapsuleOperation(
             }
             val candidate = FrozenCapsuleOperation(
                 draft.capsuleId, senderUid, draft.recipientUid, draft.title, draft.text,
-                draft.lock, creationZone, draft.originalPhoto, ""
+                draft.lock, creationZone, draft.originalPhoto, "",
+                spotifyTrack = draft.spotifyTrack,
+                senderDisplayName = publicationDisplayName(senderDisplayName),
+                recipientDisplayName = publicationDisplayName(recipientDisplayName)
             )
             return candidate.copy(snapshotDigest = candidate.calculateDigest()).also { it.verify() }
         }

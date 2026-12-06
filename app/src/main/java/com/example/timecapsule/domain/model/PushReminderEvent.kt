@@ -2,6 +2,7 @@ package com.example.timecapsule.domain.model
 
 import java.security.MessageDigest
 import java.time.Instant
+import java.time.Duration
 
 /** A content-free reminder to check a TIME capsule, never proof that it is unlocked. */
 class PushReminderEvent private constructor(
@@ -22,6 +23,8 @@ class PushReminderEvent private constructor(
     }
 
     companion object {
+        // Version 1 dispatchers allow display for at most one day after the capsule is due.
+        private val maxLifetime = Duration.ofDays(1)
         private val keys = setOf("schemaVersion", "eventType", "eventId", "capsuleId",
             "accountUid", "bindingId", "notBefore", "expiresAt")
         private val identifier = Regex("[A-Za-z0-9_-]{1,256}")
@@ -42,7 +45,7 @@ class PushReminderEvent private constructor(
             return try {
                 val notBefore = Instant.parse(start)
                 val expiresAt = Instant.parse(end)
-                if (notBefore >= expiresAt) null
+                if (notBefore >= expiresAt || Duration.between(notBefore, expiresAt) > maxLifetime) null
                 else PushReminderEvent(ids[0], ids[1], ids[2], ids[3], notBefore, expiresAt)
             } catch (_: java.time.format.DateTimeParseException) {
                 null

@@ -174,6 +174,7 @@ class MainActivity : AppCompatActivity() {
     /** Rechecks saved outcomes on foreground return without automatically publishing again. */
     override fun onResume() {
         super.onResume()
+        (application as? TimeCapsuleApplication)?.pushReminders?.refresh()
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 CameraStaging.sweep(File(cacheDir, "camera_staging"), applicationContext)

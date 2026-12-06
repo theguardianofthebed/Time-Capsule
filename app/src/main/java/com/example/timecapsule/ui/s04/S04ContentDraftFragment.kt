@@ -22,6 +22,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.example.timecapsule.ui.showSpotifyArtwork
 import com.example.timecapsule.MainActivity
 import com.example.timecapsule.R
 import com.example.timecapsule.databinding.FragmentS04ContentDraftBinding
@@ -155,6 +156,16 @@ class S04ContentDraftFragment : Fragment() {
             }
             override fun afterTextChanged(s: Editable?) {}
         })
+
+        binding.etSpotifyUrl.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (!isSyncingText) viewModel.updateSpotifyUrl(s?.toString().orEmpty())
+            }
+
+            override fun afterTextChanged(s: Editable?) {}
+        })
     }
 
     /** Displays options for attaching a photo via gallery picker or taking a new photo with system camera. */
@@ -217,6 +228,14 @@ class S04ContentDraftFragment : Fragment() {
             viewModel.removePhoto()
         }
 
+        binding.btnLookupSpotify.setOnClickListener {
+            viewModel.lookupSpotifyTrack()
+        }
+
+        binding.btnRemoveSpotify.setOnClickListener {
+            viewModel.removeSpotifyTrack()
+        }
+
         binding.btnContinue.setOnClickListener {
             if (viewModel.uiState.value.recoveryBlocked) {
                 viewModel.recoverPublicationState(restoreEditable = true)
@@ -259,14 +278,46 @@ class S04ContentDraftFragment : Fragment() {
                         (requireActivity() as MainActivity).navigateToConfirmSend()
                         return@collectLatest
                     }
-                    binding.btnAttachPhoto.isEnabled = state.editable && !state.photoBusy
+                    binding.btnAttachPhoto.isEnabled = state.editable && !state.photoBusy && !state.spotifyLookupBusy
                     binding.btnRemovePhoto.isEnabled = state.editable && !state.photoBusy
                     binding.btnDiscardDraft.isEnabled = state.editable && !state.photoBusy
-                    binding.btnContinue.isEnabled = !state.photoBusy && !state.recoveryBusy
+                    binding.btnContinue.isEnabled = !state.photoBusy && !state.recoveryBusy && !state.spotifyLookupBusy
                     binding.btnContinue.setText(if (state.recoveryBlocked)
                         R.string.publication_recover else R.string.s04_btn_continue)
                     binding.etCapsuleTitle.isEnabled = state.editable && !state.photoBusy
                     binding.etCapsuleBody.isEnabled = state.editable && !state.photoBusy
+
+                    // Spotify lookup controls
+                    binding.etSpotifyUrl.isEnabled = state.editable && !state.photoBusy && !state.spotifyLookupBusy
+                    binding.btnLookupSpotify.isEnabled =
+                        state.editable && !state.photoBusy && !state.spotifyLookupBusy
+                    binding.btnRemoveSpotify.isEnabled = state.editable && !state.photoBusy
+
+                    binding.btnLookupSpotify.text = if (state.spotifyLookupBusy) {
+                        getString(R.string.s04_spotify_looking_up)
+                    } else {
+                        getString(R.string.s04_spotify_lookup)
+                    }
+
+                    // Spotify track preview
+                    val spotifyTrack = state.spotifyTrack
+                    if (spotifyTrack != null) {
+                        binding.layoutSpotifyTrack.visibility = View.VISIBLE
+                        binding.tvSpotifyTrackName.text = spotifyTrack.name
+                        binding.tvSpotifyArtists.text = spotifyTrack.artistNames
+                    } else {
+                        binding.layoutSpotifyTrack.visibility = View.GONE
+                        binding.tvSpotifyTrackName.text = ""
+                        binding.tvSpotifyArtists.text = ""
+                    }
+
+                    binding.ivSpotifyArtwork.showSpotifyArtwork(spotifyTrack?.artworkUrl)
+
+                    // Spotify error
+                    binding.tvSpotifyError.text = state.spotifyError
+                    binding.tvSpotifyError.visibility =
+                        if (state.spotifyError.isNullOrBlank()) View.GONE else View.VISIBLE
+
                     val error = state.photoError ?: if (state.recoveryBlocked)
                         R.string.publication_recovery_failure else null
                     binding.tvS04Error.text = error?.let { getString(it) }
@@ -283,6 +334,9 @@ class S04ContentDraftFragment : Fragment() {
                     }
                     if (binding.etCapsuleBody.text.toString() != state.text) {
                         binding.etCapsuleBody.setText(state.text)
+                    }
+                    if (binding.etSpotifyUrl.text.toString() != state.spotifyUrl) {
+                        binding.etSpotifyUrl.setText(state.spotifyUrl)
                     }
                     isSyncingText = false
 

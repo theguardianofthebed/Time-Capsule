@@ -60,7 +60,8 @@ class CapsulePublicationCoordinator(
     private val zone: () -> String = { ZoneId.systemDefault().id },
     private val responseTimeoutMillis: Long = 15_000L,
     private val drafts: PublicationDraftStore? = null,
-    private val newId: () -> String = { UUID.randomUUID().toString() }
+    private val newId: () -> String = { UUID.randomUUID().toString() },
+    private val senderDisplayName: () -> String? = { null }
 ) {
     /** Identifies one shared attempt across recreated coordinators using the same private store. */
     private data class AttemptKey(val store: String, val uid: String, val capsuleId: String, val generation: Long)
@@ -102,9 +103,21 @@ class CapsulePublicationCoordinator(
                     "An opaque recovery record cannot be resubmitted."
                 }
                 val candidate = if (previous == null) {
-                    FrozenCapsuleOperation.freeze(draft, uid, draft.creationZone.ifBlank { zone() }, now())
+                    FrozenCapsuleOperation.freeze(
+                        draft,
+                        uid,
+                        draft.creationZone.ifBlank { zone() },
+                        now(),
+                        senderDisplayName = senderDisplayName()
+                    )
                 } else {
-                    FrozenCapsuleOperation.fromConfirmedDraft(draft, uid, previous.operation.creationZone)
+                    FrozenCapsuleOperation.fromConfirmedDraft(
+                        draft,
+                        uid,
+                        previous.operation.creationZone,
+                        senderDisplayName = previous.operation.senderDisplayName,
+                        recipientDisplayName = previous.operation.recipientDisplayName
+                    )
                 }
                 require(previous == null ||
                     previous.operation.canonicalPayload() == candidate.canonicalPayload()) {

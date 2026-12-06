@@ -1,5 +1,6 @@
 package com.example.timecapsule.data
 
+import com.example.timecapsule.TimeCapsuleApplication
 import com.example.timecapsule.data.adapter.AuthAdapter
 import com.example.timecapsule.data.adapter.FirestoreAdapter
 import com.example.timecapsule.data.adapter.LocalRetentionAdapter
@@ -21,9 +22,12 @@ import com.example.timecapsule.domain.model.LockMode
 import com.example.timecapsule.domain.model.ProtectedCapsuleContent
 import com.example.timecapsule.domain.model.RecipientProfile
 import com.example.timecapsule.domain.model.SendStatus
+import com.example.timecapsule.domain.model.SpotifyTrack
 import com.example.timecapsule.domain.result.OperationResult
 import com.example.timecapsule.domain.session.SessionSnapshot
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -158,7 +162,8 @@ class FakeLocalRetentionAdapter : LocalRetentionAdapter {
         createdAt: Instant?,
         unlockAt: Instant?,
         creationZone: String?,
-        location: LocationTarget?
+        location: LocationTarget?,
+        spotifyTrack: SpotifyTrack?
     ): OperationResult<Unit> {
         val uid = targetSession.uid ?: ""
         val key = "$uid:$capsuleId"
@@ -168,7 +173,8 @@ class FakeLocalRetentionAdapter : LocalRetentionAdapter {
             text = text,
             photoBytes = photoBytes,
             photoFormat = photoFormat,
-            verifiedUnlockedAt = verifiedUnlockedAt
+            verifiedUnlockedAt = verifiedUnlockedAt,
+            spotifyTrack = spotifyTrack
         )
         return OperationResult.Success(Unit)
     }
@@ -220,6 +226,16 @@ class RepositorySeamsTest {
         repository = repository,
         accountSessionManager = accountSessionManager
     )
+
+    /** An unavailable messaging SDK must leave the same core container available to activities. */
+    @Test fun pushStartupFailurePreservesCoreContainer() {
+        val app = TimeCapsuleApplication()
+        app.installContainer(container) { throw IllegalStateException("Messaging unavailable") }
+
+        assertNull(app.pushReminders)
+        assertSame(container, app.container)
+        assertTrue(app.initializeFirebaseAndContainer())
+    }
 
     @Test
     fun unauthenticatedOperationsReturnDenied() = runBlocking {
