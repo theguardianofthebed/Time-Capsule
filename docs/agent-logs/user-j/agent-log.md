@@ -1307,7 +1307,7 @@ User J owns the final submission integration. On 6 December (KST), User J
 reported that Users F, G and J approved the integration scope and confirmed that
 the later Spotify display-name commit `fa77b19` should be excluded.
 
-[PR #58](https://github.com/theguardianofthebed/Time-Capsule/pull/58) combines the
+[PR #59](https://github.com/theguardianofthebed/Time-Capsule/pull/59) combines the
 reviewed reminder and Spotify work in [PR #55](https://github.com/theguardianofthebed/Time-Capsule/pull/55)
 and [PR #56](https://github.com/theguardianofthebed/Time-Capsule/pull/56).
 The camera change from PR #54 is already included in the `6136fba` base.
@@ -1323,5 +1323,5 @@ ViewModel delegates used by the capsule list and detail screens.
   SDK 37.0. The run enabled the cloud push build flag and used a local Firebase
   build fixture. It produced an unsigned APK.
 
-A teammate performs the final merge. Superseded PRs can be closed after PR #58
+A teammate performs the final merge. Superseded PRs can be closed after PR #59
 has merged. Device and service results for the rebuilt APK are still pending.
